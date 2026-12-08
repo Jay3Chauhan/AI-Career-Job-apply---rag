@@ -14,8 +14,12 @@ WEB_DIR = Path(__file__).resolve().parent
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from jobpilot import telegram_bot
+
     init_db()
+    telegram_bot.start_in_background()
     yield
+    telegram_bot.stop_background()
 
 
 app = FastAPI(title="JobPilot Admin", lifespan=lifespan)

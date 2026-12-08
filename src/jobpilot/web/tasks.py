@@ -17,8 +17,9 @@ logger = logging.getLogger(__name__)
 CONFLICTS: dict[str, tuple[str, ...]] = {
     "discover": ("discover", "match"),
     "match": ("discover", "match"),
-    "apply": ("apply", "apply_one"),
-    "apply_one": ("apply", "apply_one"),
+    "apply": ("apply", "apply_one", "browser"),
+    "apply_one": ("apply", "apply_one", "browser"),
+    "browser": ("apply", "apply_one", "browser"),
 }
 
 _lock = threading.Lock()

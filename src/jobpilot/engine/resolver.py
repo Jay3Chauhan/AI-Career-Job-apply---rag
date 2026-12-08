@@ -91,7 +91,7 @@ class Facts:
 
     def location_text(self, field: FormField) -> str:
         city = self.s(self.p, "city")
-        if field.field_type in ("combobox", "select", "radio"):
+        if field.field_type in ("combobox", "select", "radio") or re.search(r"\bcity\b", normalize_label(field.label)):
             return city
         parts = [city, self.s(self.p, "state"), self.s(self.p, "country")]
         return ", ".join(x for x in parts if x)
@@ -130,7 +130,37 @@ class Facts:
             return choose_option(f"{days} days", field.options) or f"{days} days"
         return f"{days} days"
 
+    def experience_months(self, field: FormField) -> str:
+        years = self.s(self.e, "total_years")
+        try:
+            return str(round(float(years) * 12))
+        except ValueError:
+            return ""
+
+    def degree_completed(self, level: str) -> str:
+        highest = self.s(self.ed, "highest_degree").lower()
+        if level == "post":
+            return _yn(bool(re.search(r"master|m\.?tech|m\.?e\b|mba|m\.?sc|mca|ph\.?d|post ?grad", highest)))
+        year = self.s(self.ed, "graduation_year")
+        if not highest or not year.isdigit():
+            return ""
+        return _yn(int(year) <= date.today().year)
+
+    def graduation_month(self, field: FormField) -> str:
+        year, month = self.s(self.ed, "graduation_year"), self.s(self.ed, "graduation_month")
+        if not (year.isdigit() and month.isdigit()):
+            return ""
+        if field.field_type == "month":
+            return f"{year}-{int(month):02d}"
+        if field.field_type == "date":
+            return f"{year}-{int(month):02d}-01"
+        return f"{int(month):02d}/{year}"
+
     def start_date(self, field: FormField) -> str:
+        if field.field_type == "month":
+            # month inputs only appear in employment-history blocks
+            m = re.match(r"(\d{4})-(\d{1,2})", self.s(self.e, "current_start"))
+            return f"{m.group(1)}-{int(m.group(2)):02d}" if m else ""
         days = int(self.c.get("notice_period_days") or 30)
         when = date.today() + timedelta(days=days)
         if field.field_type == "date":
@@ -270,7 +300,10 @@ RULES: list[Rule] = [
     ),
     _r(r"(current|present|most recent|latest) (company|employer|organi[sz]ation)|^company( name)?$|^employer", lambda f, x: f.s(f.e, "current_company"), 8, "company"),
     _r(r"(current|present|most recent|latest) (job )?(title|role|designation|position)|^(job )?title$|^designation$", lambda f, x: f.s(f.e, "current_title"), 8, "title"),
+    _r(r"experience in months|months of (total |overall |work |professional )?experience", lambda f, x: f.experience_months(x), 16, "experience_months"),
     _r(r"years of (total |overall |professional |relevant |work |industry )?experience|total (years of )?experience|experience \(in years\)|how many years", lambda f, x: f.experience_years(x), 16, "experience"),
+    _r(r"completed (your )?(post ?graduate|post-graduate|master'?s?) (degree|education)", lambda f, x: f.degree_completed("post"), 14, "pg_completed"),
+    _r(r"completed (your )?(graduate|graduation|bachelor'?s?|under ?graduate) (degree|education)", lambda f, x: f.degree_completed("grad"), 14, "grad_completed"),
     # Employment-history blocks (Greenhouse "Company name / Title / Start date month…"): current job only.
     _r(r"^start date month$|^(employment )?start month$|^from month$", lambda f, x: f.job_start("month"), 4, "job_start_month"),
     _r(r"^start date year$|^(employment )?start year$|^from year$", lambda f, x: f.job_start("year"), 4, "job_start_year"),
@@ -279,13 +312,21 @@ RULES: list[Rule] = [
     _r(r"(current|present|existing) (ctc|salary|compensation|package|annual)", lambda f, x: f.money(x, "current_ctc_lpa"), 14, "current_ctc"),
     _r(r"expected (ctc|salary|compensation|package)|salary expectation|desired (salary|compensation)|compensation expectation", lambda f, x: f.money(x, "expected_ctc_lpa"), 16, "expected_ctc"),
     _r(r"(earliest )?start date|available to start|when can you (start|join)|date of joining|availability", lambda f, x: f.start_date(x), 12, "start_date"),
-    _r(r"university|college|school|institution", lambda f, x: f.s(f.ed, "university"), 8, "university"),
+    _r(r"(city|location|state) (is )?(of )?your (college|university|school|institute)|(college|university) (city|location)", lambda f, x: f.s(f.ed, "city"), 12, "edu_city"),
+    _r(r"(month (and|&) year|date|month) of (completion|graduation|passing)|completion (date|month)", lambda f, x: f.graduation_month(x), 8, "grad_month"),
+    _r(
+        r"university|college|school|institution",
+        lambda f, x: (f.s(f.ed, "college_name") if "college" in normalize_label(x.label) else "") or f.s(f.ed, "university"),
+        8,
+        "university",
+    ),
     _r(r"^(highest )?(degree|qualification|education( level)?)$|highest (level of )?education", lambda f, x: f.s(f.ed, "highest_degree"), 8, "degree"),
     _r(r"field of study|discipline|major|specialization|branch", lambda f, x: f.s(f.ed, "field_of_study"), 8, "field_of_study"),
     _r(r"graduation (year|date)|year of (graduation|passing)|passing year", lambda f, x: f.s(f.ed, "graduation_year"), 8, "grad_year"),
     _r(r"\b(c?gpa|grade point|percentage)\b", lambda f, x: f.s(f.ed, "gpa"), 8, "gpa"),
     _r(r"how did you (hear|find|learn|come across)|^source$|where did you (hear|find)", lambda f, x: f.heard_about(x), 14, "source"),
-    _r(r"(legally )?(authori[sz]ed|eligible|permitted|able) to work|work (authori[sz]ation|permit)|right to work", lambda f, x: f.work_auth(x), 30, "work_auth"),
+    _r(r"(legally )?(authori[sz]ed|eligible|permitted|able) to work|work[- ]?(authori[sz]ation|permit|visa)|right to work", lambda f, x: f.work_auth(x), 30, "work_auth"),
+    _r(r"passport|overseas citizenship|\boci\b", lambda f, x: f.screening("has_passport" if "passport" in normalize_label(x.label) else "has_oci"), 20, "passport"),
     _r(r"sponsor", lambda f, x: f.sponsorship(x), 30, "sponsorship"),
     _r(r"relocat", lambda f, x: _yn(f.pref.get("willing_to_relocate", True)), 25, "relocate"),
     _r(r"hybrid|on-?site|in[- ]office|work from (the )?office|office \d", lambda f, x: _yn(f.pref.get("hybrid_ok", True) or f.pref.get("onsite_ok", True)), 25, "work_mode"),
@@ -312,6 +353,13 @@ RULES: list[Rule] = [
     ),
     _r(r"(privacy|consent|acknowledg|i agree|agree to|terms|certify|attest|confirm (that|the)|accurate and complete|true and complete)", lambda f, x: "Yes" if x.field_type in ("checkbox", "checkbox_group", "radio", "select", "combobox") else SKIP, 80, "consent"),
 ]
+
+
+# Facts only the candidate knows: when the profile doesn't declare them, ask (never let the LLM guess).
+_PERSONAL_FACT_RULES = frozenset(
+    {"work_auth", "sponsorship", "passport", "relatives", "outside_business", "non_compete",
+     "background_check", "gov_official", "previous_employee", "lives_in", "edu_city", "grad_month"}
+)
 
 
 def _apply_rule(field: FormField, facts: Facts) -> tuple[str, str] | None:
@@ -390,6 +438,7 @@ def resolve_fields(
             filled[field.selector] = {"value": "__cover_letter__", "source": "cover_letter", "confidence": 0.9, "field": field}
             continue
 
+        ask_human = False
         ruled = _apply_rule(field, facts)
         if ruled is not None:
             name, raw = ruled
@@ -400,9 +449,7 @@ def resolve_fields(
             if fitted:
                 filled[field.selector] = {"value": fitted, "source": f"profile:{name}", "confidence": 0.97, "field": field}
                 continue
-            if raw == "" and name in ("work_auth", "sponsorship"):
-                review.append({"field": field, "label": label, "suggested": "", "confidence": 0.0, "reason": "low_confidence"})
-                continue
+            ask_human = raw == "" and name in _PERSONAL_FACT_RULES
 
         hit = answer_bank.find_best(label, threshold=0.82) if _words(normalize_label(label)) >= 2 else None
         if hit:
@@ -411,6 +458,9 @@ def resolve_fields(
             if fitted and fitted != SKIP:
                 filled[field.selector] = {"value": fitted, "source": "answer_bank", "confidence": round(hit.score, 3), "field": field}
                 continue
+        if ask_human:
+            review.append({"field": field, "label": label, "suggested": "", "confidence": 0.0, "reason": "low_confidence"})
+            continue
 
         is_question = "?" in label or field.field_type in ("radio", "select", "combobox", "textarea")
         if field.required or (is_question and field.field_type != "checkbox"):

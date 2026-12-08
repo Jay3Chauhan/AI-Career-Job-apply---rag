@@ -259,6 +259,9 @@ table.kv td:first-child { color: var(--muted); width: 40%; }
 .w-actions { width: 150px; }
 .num-col { text-align: right; width: 70px; }
 .nowrap { white-space: nowrap; }
+.link-row { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.7rem; }
+.outreach-draft { margin-bottom: 0.8rem; }
+.outreach-draft .card-head { margin-bottom: 0.3rem; gap: 0.5rem; flex-wrap: wrap; }
 .row-actions { display: flex; gap: 0.3rem; justify-content: flex-end; opacity: 0.55; transition: opacity 0.15s; }
 tr:hover .row-actions { opacity: 1; }
 .score { display: inline-block; min-width: 42px; text-align: center; font-weight: 700; font-size: 0.8rem; padding: 0.08rem 0.35rem; border-radius: 4px; }

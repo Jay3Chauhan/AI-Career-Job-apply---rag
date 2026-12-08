@@ -3,7 +3,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlmodel import select
@@ -43,7 +44,29 @@ _OUTCOMES = {
     "already_applied": (ApplicationStatus.skipped, JobStatus.already_applied, "skipped"),
     "closed": (ApplicationStatus.skipped, JobStatus.closed, "skipped"),
     "job_closed": (ApplicationStatus.skipped, JobStatus.closed, "skipped"),
+    "limit_reached": (ApplicationStatus.skipped, JobStatus.skipped, "skipped"),
 }
+
+
+def _skip_company(db: Any, company: str, except_id: int | None, reason: str) -> int:
+    """Park every other queued/ready job at a company that refused more applications."""
+    if not company:
+        return 0
+    rows = db.exec(
+        select(Job).where(
+            Job.company == company,
+            Job.status.in_([JobStatus.queued.value, JobStatus.ready.value]),  # type: ignore[attr-defined]
+        )
+    ).all()
+    n = 0
+    for other in rows:
+        if other.id == except_id:
+            continue
+        other.status = JobStatus.skipped.value
+        other.raw = {**(other.raw or {}), "skip_reason": reason}
+        db.add(other)
+        n += 1
+    return n
 
 
 def _empty_stats() -> dict[str, Any]:
@@ -129,8 +152,14 @@ async def _apply_one(job: Job, browser: BrowserSession, *, dry_run: bool) -> dic
             raw = dict(db_job.raw or {})
             raw["last_error"] = application.error
             raw["last_application_id"] = application.id
+            if status == "limit_reached":
+                raw["skip_reason"] = "company application limit reached"
             db_job.raw = raw
             db.add(db_job)
+        if status == "limit_reached":
+            parked = _skip_company(db, job.company, job.id, "company application limit reached")
+            if parked:
+                activity.log(f"Skipped {parked} other queued job(s) at {job.company}", "warn")
 
         # One open review item per question per job; resolving it teaches the answer bank.
         # Items from earlier attempts that this attempt no longer needs are closed.
@@ -170,6 +199,13 @@ async def _apply_one(job: Job, browser: BrowserSession, *, dry_run: bool) -> dic
     level = {"submitted": "ok", "dry_run_filled": "ok", "needs_review": "warn", "failed": "error"}.get(key, "info")
     detail = f" — {application.error}" if application.error else ""
     activity.log(f"Result: {status.replace('_', ' ')}{detail}", level)
+    try:
+        from jobpilot.telegram_bot import notify_apply_result
+
+        shots = [s.get("screenshot") for s in outcome.get("steps") or [] if s.get("screenshot")]
+        notify_apply_result(int(job.id or 0), status, application.error, dry_run, shots[-1] if shots else "")
+    except Exception as exc:
+        logger.warning("Telegram result notification failed: %s", exc)
     return stats
 
 
@@ -197,7 +233,30 @@ def _pick_jobs(limit: int, dry_run: bool, job_ids: list[int] | None) -> list[Job
         ).all()
         # Live runs submit dry-run-verified ('ready') jobs first.
         rows = sorted(rows, key=lambda j: (j.status != JobStatus.ready.value, -(j.match_score or 0)))
-        return list(rows[:limit])
+        if dry_run:
+            return list(rows[:limit])
+        cap = int(load_search().pacing.get("max_per_company_30d", 3) or 0)
+        if cap <= 0:
+            return list(rows[:limit])
+        since = utcnow() - timedelta(days=30)
+        used: Counter[str] = Counter(
+            (c or "").lower()
+            for c in db.exec(
+                select(Job.company)
+                .join(Application, Application.job_id == Job.id)
+                .where(Application.status == ApplicationStatus.submitted.value, Application.created_at >= since)
+            ).all()
+        )
+        picked: list[Job] = []
+        for j in rows:
+            key = (j.company or "").lower()
+            if used[key] >= cap:
+                continue
+            used[key] += 1
+            picked.append(j)
+            if len(picked) >= limit:
+                break
+        return picked
 
 
 async def _apply_batch(jobs: list[Job], dry_run: bool) -> dict[str, Any]:
@@ -267,9 +326,10 @@ def queue_url(url: str, *, title: str = "", company: str = "") -> Job:
         canonical = meta.get("url") or url
         existing = db.exec(select(Job).where(Job.url.in_({canonical, url}))).first()
         if existing is not None:
-            # Already discovered: keep its board metadata/source, just fill blanks and re-queue.
+            # Board jobs keep their metadata; manual ones take the fresher parse (better parsers over time).
+            fresh = existing.source == "manual" and not (meta.get("raw") or {}).get("parsed_from_url")
             for key in ("title", "company", "location", "description"):
-                if not getattr(existing, key) and meta.get(key):
+                if meta.get(key) and (fresh or not getattr(existing, key)):
                     setattr(existing, key, meta[key])
             existing.status = JobStatus.queued.value
             existing.updated_at = utcnow()

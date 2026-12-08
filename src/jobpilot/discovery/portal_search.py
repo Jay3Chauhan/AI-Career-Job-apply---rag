@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import json
 import logging
 import re
 from typing import Any
@@ -9,6 +10,7 @@ from urllib.parse import quote_plus, urlparse
 import httpx
 
 from jobpilot.adapters.registry import get_adapter
+from jobpilot.geo import is_india, is_remote
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +36,101 @@ def build_naukri_search_url(keyword: str, location: str = "") -> str:
 
 def _strip(text: str) -> str:
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", text or ""))).strip()
+
+
+def _jsonld_job(page: str) -> JobDict:
+    """Title/company/location/description from a schema.org JobPosting block."""
+    for m in re.finditer(r"<script[^>]+application/ld\+json[^>]*>(.*?)</script>", page, re.S | re.I):
+        try:
+            data = json.loads(m.group(1).strip())
+        except ValueError:
+            continue
+        stack: list[Any] = [data]
+        while stack:
+            d = stack.pop()
+            if isinstance(d, list):
+                stack.extend(d)
+                continue
+            if not isinstance(d, dict):
+                continue
+            stack.extend(d.get("@graph") or [])
+            kind = d.get("@type")
+            if kind != "JobPosting" and not (isinstance(kind, list) and "JobPosting" in kind):
+                continue
+            org = d.get("hiringOrganization")
+            company = org.get("name", "") if isinstance(org, dict) else str(org or "")
+            places = d.get("jobLocation") or []
+            places = places if isinstance(places, list) else [places]
+            locs: list[str] = []
+            for p in places:
+                addr = (p or {}).get("address") if isinstance(p, dict) else None
+                if isinstance(addr, dict):
+                    country = addr.get("addressCountry")
+                    country = country.get("name", "") if isinstance(country, dict) else str(country or "")
+                    parts = [str(addr.get("addressLocality") or ""), str(addr.get("addressRegion") or ""), country]
+                    locs.append(", ".join(dict.fromkeys(x for x in parts if x)))
+            if str(d.get("jobLocationType") or "").upper() == "TELECOMMUTE":
+                locs.append("Remote")
+            return {
+                "title": html.unescape(str(d.get("title") or ""))[:200],
+                "company": html.unescape(company)[:120],
+                "location": " / ".join(dict.fromkeys(x for x in locs if x))[:200],
+                "description": _strip(str(d.get("description") or ""))[:6000],
+            }
+    return {}
+
+
+# ATS hosts where the first hostname label is the employer (deloitte.wd1.myworkdayjobs.com).
+_TENANT_HOSTS = ("myworkdayjobs.com", "icims.com", "taleo.net", "avature.net", "eightfold.ai", "darwinbox.in",
+                 "keka.com", "zohorecruit.com", "zohorecruit.in", "freshteam.com", "recruitee.com", "breezy.hr",
+                 "successfactors.com", "successfactors.eu", "oraclecloud.com", "phenompeople.com")
+# ATS hosts where the first path segment is the employer (jobs.smartrecruiters.com/Visa/...).
+_PATH_HOSTS = ("smartrecruiters.com", "workable.com", "jobvite.com", "greenhouse.io", "lever.co", "ashbyhq.com")
+_COMPANY_CASE = {"ibm": "IBM", "ey": "EY", "kpmg": "KPMG", "pwc": "PwC", "tcs": "TCS", "hcl": "HCL", "ltimindtree": "LTIMindtree",
+                 "jpmorgan": "JPMorgan", "jpmorganchase": "JPMorgan Chase", "sap": "SAP", "nvidia": "NVIDIA", "amd": "AMD"}
+_GENERIC_LABELS = {"www", "careers", "career", "jobs", "job", "apply", "join", "work", "hiring", "talent", "recruit"}
+
+
+def company_from_url(url: str) -> str:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    labels = [x for x in host.split(".") if x]
+    name = ""
+    if any(host.endswith(h) for h in _PATH_HOSTS):
+        seg = [s for s in parsed.path.split("/") if s]
+        name = seg[0] if seg else ""
+        if name == "embed":
+            name = (re.search(r"for=([^&]+)", parsed.query or "") or [None, ""])[1]
+    elif any(host.endswith(h) for h in _TENANT_HOSTS) and labels:
+        name = re.sub(r"^(careers?|jobs?)-|-(careers?|jobs?)$", "", labels[0])
+    elif len(labels) >= 2:
+        # registrable label: usijobs.deloitte.com -> deloitte, careers.tcs.co.in -> tcs
+        core = labels[:-1]
+        if len(core) >= 2 and core[-1] in {"co", "com", "ac", "org", "net", "gov"}:
+            core = core[:-1]
+        name = core[-1] if core else labels[0]
+    name = re.sub(r"(careers?|jobs?)$", "", name) or name
+    if name in _GENERIC_LABELS:
+        return ""
+    return _COMPANY_CASE.get(name.lower(), name.replace("-", " ").title())
+
+
+_REQ_CODE_RE = re.compile(r"\b[A-Z]{2,}\d*-[A-Z0-9]{2,}-|\bL\d{2}\b|\bREQ\d+|\bJR\d{4,}", re.I)
+_TITLE_PREFIX_RE = re.compile(
+    r"^(check out this job at|job (opening|opportunity) at|apply (now )?(for|to)|careers? at|jobs? at)\s+[^,:|–—-]{2,60}[,:|–—-]\s*",
+    re.I,
+)
+
+
+def clean_title(title: str, company: str, location: str = "") -> str:
+    """'Check out this job at Deloitte, SWE - Hyderabad' -> 'SWE' ; 'Backend Engineer | Okta Careers' -> 'Backend Engineer'."""
+    t = _TITLE_PREFIX_RE.sub("", (title or "").strip())
+    if company:
+        t = re.sub(rf"\s*[|\-–—@,]\s*(at\s+)?{re.escape(company)}(\s+(careers|jobs))?\s*$", "", t, flags=re.I).strip() or t
+        t = re.sub(rf"^{re.escape(company)}\s*[|\-–—:]\s*", "", t, flags=re.I).strip() or t
+    for place in [p.strip() for p in re.split(r"[,/]", location or "") if len(p.strip()) > 2][:2]:
+        t = re.sub(rf"\s*[-–—|,(]\s*{re.escape(place)}\)?\s*$", "", t, flags=re.I).strip() or t
+    return re.sub(r"\s+", " ", t).strip()[:200]
 
 
 def _fetch_ats_metadata(url: str) -> JobDict:
@@ -98,14 +195,37 @@ def _fetch_ats_metadata(url: str) -> JobDict:
                                 "location": d.get("location", ""),
                                 "description": (d.get("descriptionPlain") or "")[:6000],
                             }
-            # Any other site: read <title>/OpenGraph tags.
+            m = re.search(r"https?://([^/]+\.myworkdayjobs\.com)/(?:[a-z]{2}-[A-Z]{2}/)?([^/]+)/job/(.+)$", u)
+            if m:
+                host, site, path = m.groups()
+                r = client.get(
+                    f"https://{host}/wday/cxs/{host.split('.')[0]}/{site}/job/{path}", headers={"Accept": "application/json"}
+                )
+                if r.status_code == 200:
+                    d = r.json()
+                    info = d.get("jobPostingInfo") or {}
+                    return {
+                        "title": info.get("title", ""),
+                        "company": (d.get("hiringOrganization") or {}).get("name") or "",
+                        "location": info.get("location", ""),
+                        "description": _strip(info.get("jobDescription", ""))[:6000],
+                    }
+            # Any other site: schema.org JobPosting (most corporate career sites), then OpenGraph.
             r = client.get(url)
             if r.status_code < 400:
-                page = r.text[:300_000]
+                page = r.text[:600_000]
 
                 def meta(prop: str) -> str:
                     mm = re.search(rf'<meta[^>]+(?:property|name)=["\']{prop}["\'][^>]+content=["\']([^"\']+)', page, re.I)
                     return html.unescape(mm.group(1)).strip() if mm else ""
+
+                posting = _jsonld_job(page)
+                if posting:
+                    og = meta("og:title")
+                    # Some sites put the internal requisition name in JSON-LD ("USI-EH27-DTTL ... L35 Engineer").
+                    if og and (_REQ_CODE_RE.search(posting["title"]) or len(posting["title"]) > 80):
+                        posting["title"] = og
+                    return posting
 
                 title = meta("og:title")
                 if not title:
@@ -137,19 +257,21 @@ def parse_job_from_url(url: str, *, fetch: bool = True) -> JobDict:
         parsed_from_url = True
     company = meta.get("company") or ""
     if not company:
-        host = (urlparse(url).hostname or "").replace("www.", "")
-        m = re.search(r"(?:greenhouse\.io|lever\.co|ashbyhq\.com)/([^/?#]+)", url)
-        company = (m.group(1) if m else host.split(".")[0]).replace("-", " ").title()
+        m = re.search(r"check out this job at\s+([^,:|]{2,60})[,:|]", title, re.I)
+        company = m.group(1).strip() if m else company_from_url(url)
+    company = re.split(r"\s+[|–—]\s+", company)[0]
     company = re.sub(r"\s+(careers|jobs|hiring)\s*$", "", company, flags=re.I).strip() or company
-    if company and title:
-        # "Backend Engineer | Okta" / "Backend Engineer - Okta Careers" → "Backend Engineer"
-        title = re.sub(
-            rf"\s*[|\-–—@]\s*(at\s+)?{re.escape(company)}(\s+(careers|jobs))?\s*$", "", title, flags=re.I
-        ).strip() or title
+    title = clean_title(title, company, meta.get("location", ""))
+    location = meta.get("location", "")
+    if not location:
+        # "Software Engineer - Hyderabad" → location from the title's last segment
+        head, sep, tail = title.rpartition(" - ")
+        if sep and len(tail.split()) <= 3 and (is_india(tail) or is_remote(tail)):
+            title, location = head.strip(), tail.strip()
     return {
         "title": title[:200],
         "company": company[:120],
-        "location": meta.get("location", ""),
+        "location": location,
         "url": url,
         "description": meta.get("description", ""),
         "source": ats or "manual",

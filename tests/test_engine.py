@@ -71,7 +71,7 @@ def test_greenhouse_uses_embed_form():
     assert GreenhouseAdapter().application_url("https://www.okta.com/x?gh_jid=1") == "https://www.okta.com/x?gh_jid=1"
 
 
-async def _extract(fixture: str) -> list[FormField]:
+async def _on_fixture(fixture: str, fn):
     from patchright.async_api import async_playwright
 
     async with async_playwright() as p:
@@ -81,9 +81,27 @@ async def _extract(fixture: str) -> list[FormField]:
             html = (FIXTURES / fixture).read_text(encoding="utf-8")
             await page.route("**/*", lambda route: route.abort())  # offline: no external CSS/JS
             await page.set_content(html, wait_until="domcontentloaded")
-            return await extract_fields(page)
+            return await fn(page)
         finally:
             await browser.close()
+
+
+async def _extract(fixture: str) -> list[FormField]:
+    return await _on_fixture(fixture, extract_fields)
+
+
+@pytest.mark.parametrize("fixture", ["greenhouse_gitlab.html", "lever_saviynt.html", "ashby_sarvam.html"])
+def test_resume_file_input_detected(fixture: str):
+    from jobpilot.browser.dom_extract import extract_file_inputs
+    from jobpilot.engine.form_engine import _RESUME_RE
+
+    try:
+        inputs = asyncio.run(_on_fixture(fixture, extract_file_inputs))
+    except Exception as exc:  # no Chrome available
+        pytest.skip(f"browser unavailable: {exc}")
+    labels = [fi.label for fi in inputs]
+    assert any(_RESUME_RE.search(label or "") for label in labels), labels
+    assert not any((label or "").strip().lower() in ("attach", "attach attach", "upload") for label in labels), labels
 
 
 @pytest.mark.parametrize(

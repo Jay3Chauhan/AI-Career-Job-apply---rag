@@ -99,12 +99,66 @@ def choose_option(value: str, options: list[str]) -> str | None:
     return None
 
 
+UPLOAD_TRIGGER_RE = re.compile(
+    r"^(from (my )?(device|computer)|upload( (a |your )?(resume|cv|file|document))?|upload from (device|computer)|"
+    r"browse( files)?|choose (a )?file|select (a )?file|attach( (a |your )?(resume|cv))?|my device)\W*$",
+    re.I,
+)
+
+
+_MARK_TRIGGER_JS = r"""
+(el, pattern) => {
+  const re = new RegExp(pattern, 'i');
+  const vis = (n) => { const r = n.getBoundingClientRect(); const s = getComputedStyle(n); return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const sel = 'button, a, label, [role="button"], input[type="button"]';
+  const pick = (root) => Array.from(root.querySelectorAll(sel)).find(b => vis(b) && re.test((b.innerText || b.value || b.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim()));
+  let found = null;
+  let p = el.parentElement;
+  for (let i = 0; i < 5 && p && !found; i++, p = p.parentElement) found = pick(p);
+  if (!found && document.querySelectorAll('input[type="file"]').length === 1) found = pick(document);
+  document.querySelectorAll('[data-jp-upload]').forEach(n => n.removeAttribute('data-jp-upload'));
+  if (!found) return false;
+  found.setAttribute('data-jp-upload', '1');
+  return true;
+}
+"""
+
+
+async def _upload_via_trigger(page: Page, loc: Locator, file_path: Path) -> bool:
+    """Click the input's visible "From Device" / "Upload resume" button and answer the native file chooser.
+
+    Sites that hide the <input type=file> often only reveal Continue after their own button is used.
+    """
+    try:
+        if not await loc.evaluate(_MARK_TRIGGER_JS, UPLOAD_TRIGGER_RE.pattern):
+            return False
+    except Exception:
+        return False
+    try:
+        async with page.expect_file_chooser(timeout=5000) as chooser_info:
+            await page.locator("[data-jp-upload]").first.click(timeout=4000)
+        chooser = await chooser_info.value
+        await chooser.set_files(str(file_path))
+        return True
+    except Exception as exc:
+        # The click may only have revealed the real input; the caller falls back to set_input_files.
+        logger.debug("upload trigger gave no file chooser: %s", exc)
+        return False
+
+
 async def upload_file(page: Page, selector: str, path: str | Path, *, frame_selector: str = "") -> bool:
     file_path = Path(path)
     if not file_path.is_file():
         logger.warning("Upload skipped; file missing: %s", file_path)
         return False
     loc = _scope(page, frame_selector).locator(selector).first
+    if not frame_selector:
+        try:
+            hidden = not await loc.is_visible()
+        except Exception:
+            hidden = False
+        if hidden and await _upload_via_trigger(page, loc, file_path.resolve()):
+            return True
     await loc.set_input_files(str(file_path.resolve()), timeout=15_000)
     return True
 
@@ -254,6 +308,38 @@ async def probe_combobox_options(page: Page, field: FormField, limit: int = 400)
         return []
 
 
+async def fill_select2(page: Page, select: Locator, value: str) -> bool:
+    """select2 search dropdowns (Avature, iCIMS…): options load only after typing; fall back to "Other"."""
+    container = select.locator("xpath=following-sibling::span[contains(@class,'select2')][1]")
+    for query in dict.fromkeys([value, value.split(",")[0].strip(), "Other"]):
+        if not query:
+            continue
+        try:
+            await container.locator(".select2-selection").first.click(timeout=4000)
+            search = page.locator(".select2-container--open .select2-search__field").first
+            if await search.count():
+                await search.fill("")
+                await search.type(query[:40], delay=25)
+            await page.wait_for_timeout(1800)
+            results = page.locator(".select2-container--open .select2-results__option:not(.select2-results__message)")
+            texts = [t.strip() for t in await results.all_inner_texts()]
+            pick = choose_option(query, texts) or (
+                next((t for t in texts if re.match(r"^other\b", t, re.I)), None) if query == "Other" else None
+            )
+            if pick is None:
+                await page.keyboard.press("Escape")
+                continue
+            await results.nth(texts.index(pick)).click(timeout=4000)
+            return True
+        except Exception as exc:
+            logger.debug("select2 fill %r failed: %s", query, exc)
+            try:
+                await page.keyboard.press("Escape")
+            except Exception:
+                pass
+    return False
+
+
 async def fill_field(page: Page, field: FormField, value: str) -> bool:
     """Fill a single form control. Returns True on success."""
     if not field.selector:
@@ -269,8 +355,10 @@ async def fill_field(page: Page, field: FormField, value: str) -> bool:
             return await upload_file(page, field.selector, val, frame_selector=field.frame_selector)
 
         if ftype == "select":
-            picked = choose_option(val, field.options) or val
             el = loc.first
+            if await el.evaluate("e => e.classList.contains('select2-hidden-accessible')"):
+                return await fill_select2(page, el, val)
+            picked = choose_option(val, field.options) or val
             for kwargs in ({"label": picked}, {"value": picked}):
                 try:
                     await el.select_option(**kwargs, timeout=4000)

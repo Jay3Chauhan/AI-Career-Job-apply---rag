@@ -1,0 +1,24 @@
+<div id="outreach">
+  <p class="muted small">Drafts only — nothing is sent. Find a recruiter, engineering manager or engineer with the links below, then copy a draft (or open it in your mail app).</p>
+  <div class="link-row">
+    {% for l in outreach.links %}<a class="btn secondary small-btn" href="{{ l.url }}" target="_blank" rel="noopener">{{ l.label }} ↗</a>{% endfor %}
+  </div>
+  {% set d = outreach.drafts %}
+  {% if d %}
+    {% for key, label in [('connection_note', 'LinkedIn connection note (≤300 chars)'), ('referral_message', 'Referral ask (after they accept)'), ('email_body', 'Email to recruiter / hiring manager'), ('followup_email', 'Follow-up (5–7 days later)')] %}
+    <div class="outreach-draft">
+      <div class="card-head"><strong class="small">{{ label }}{% if key == 'email_body' %} — <span class="muted">Subject: {{ d.email_subject }}</span>{% endif %}</strong>
+        <span>
+          <button type="button" class="btn secondary small-btn" onclick="navigator.clipboard.writeText(document.getElementById('od-{{ key }}').value); this.textContent='Copied ✓'">Copy</button>
+          {% if key == 'email_body' %}<a class="btn secondary small-btn" href="{{ outreach.mailto }}">✉ Open in mail</a>{% endif %}
+        </span>
+      </div>
+      <textarea id="od-{{ key }}" rows="{{ 3 if key == 'connection_note' else 6 }}">{{ d[key] }}</textarea>
+      {% if key == 'connection_note' %}<div class="muted small">{{ d[key]|length }}/300 characters</div>{% endif %}
+    </div>
+    {% endfor %}
+  {% endif %}
+  <form hx-post="/jobs/{{ job.id }}/outreach" hx-target="#outreach" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <button class="btn"><span class="btn-label">✍ {{ 'Rewrite drafts' if d else 'Write referral / HR drafts' }}</span><span class="spinner htmx-indicator"></span></button>
+  </form>
+</div>

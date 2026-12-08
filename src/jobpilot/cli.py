@@ -131,6 +131,30 @@ def browser_cmd(url: str = typer.Argument("https://www.linkedin.com/login", help
     console.print("[green]Browser closed; session saved.[/green]")
 
 
+@app.command("telegram")
+def telegram_cmd(test: bool = typer.Option(False, "--test", help="Send a test message and exit")) -> None:
+    """Run the Telegram bot alone (the dashboard already runs it when TELEGRAM_BOT_TOKEN is set)."""
+    from jobpilot.db.session import init_db
+    from jobpilot.settings import get_settings
+    from jobpilot.telegram_bot import HELP, JobPilotBot, Telegram
+
+    s = get_settings()
+    if not s.telegram_bot_token:
+        console.print("[red]Set TELEGRAM_BOT_TOKEN in .env first (create a bot with @BotFather).[/red]")
+        raise typer.Exit(1)
+    init_db()
+    tg = Telegram(s.telegram_bot_token, s.telegram_chat_id)
+    if test:
+        if not s.telegram_chat_id:
+            console.print("[yellow]TELEGRAM_CHAT_ID is empty: send any message to your bot, then run without --test; it replies with your id.[/yellow]")
+            raise typer.Exit(1)
+        ok = tg.send("✅ JobPilot is connected.\n\n" + HELP)
+        console.print("[green]Sent.[/green]" if ok else "[red]Send failed — check token / chat id.[/red]")
+        return
+    console.print("[cyan]Telegram bot running — message your bot. Ctrl+C to stop.[/cyan]")
+    JobPilotBot(tg).run()
+
+
 @app.command("doctor")
 def doctor_cmd(llm: bool = typer.Option(True, help="Make one test LLM call")) -> None:
     """Check setup: profile, resume, LLM, Gmail, boards."""

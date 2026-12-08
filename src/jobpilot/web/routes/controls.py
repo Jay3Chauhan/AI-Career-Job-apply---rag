@@ -18,16 +18,17 @@ def _mode() -> str:
     return "dry run" if effective_dry_run() else "LIVE"
 
 
-def start_apply(job_ids: list[int] | None = None, limit: int = 5) -> int:
+def start_apply(job_ids: list[int] | None = None, limit: int = 5, *, dry: bool | None = None) -> int:
     from jobpilot.engine.runner import apply_jobs
 
-    dry = effective_dry_run()
+    dry = effective_dry_run() if dry is None else dry
+    mode = "dry run" if dry else "LIVE"
     if job_ids and len(job_ids) == 1:
-        kind, title = "apply_one", f"Apply ({_mode()}) to job #{job_ids[0]}"
+        kind, title = "apply_one", f"Apply ({mode}) to job #{job_ids[0]}"
     elif job_ids:
-        kind, title = "apply", f"Apply ({_mode()}) to {len(job_ids)} selected job(s)"
+        kind, title = "apply", f"Apply ({mode}) to {len(job_ids)} selected job(s)"
     else:
-        kind, title = "apply", f"Apply ({_mode()}) to next {limit} queued job(s)"
+        kind, title = "apply", f"Apply ({mode}) to next {limit} queued job(s)"
     return launch(kind, title, apply_jobs, limit=len(job_ids) if job_ids else limit, dry_run=dry, job_ids=job_ids)
 
 
@@ -82,6 +83,20 @@ def control_apply_job(request: Request, job_id: int) -> object:
     except TaskBusy as busy:
         return toast(request, f"Wait: {busy.running_title} is still running.", "warn")
     return toast(request, f"Applying ({_mode()}) to job #{job_id}…")
+
+
+@router.post("/controls/browser")
+def control_browser(request: Request, url: str = Form("https://www.linkedin.com/login")) -> object:
+    from jobpilot.browser.login import open_login_browser
+
+    url = url.strip()
+    if not url.startswith(("http://", "https://")):
+        return toast(request, "Give a full https:// link.", "err")
+    try:
+        launch("browser", "Login browser", open_login_browser, url)
+    except TaskBusy as busy:
+        return toast(request, f"Wait: {busy.running_title} is still running.", "warn")
+    return toast(request, "Opening the JobPilot browser on this PC — log in / sign up, then close the window.")
 
 
 @router.post("/controls/cancel/{task_id}")

@@ -39,6 +39,7 @@ class FileInput:
     frame_selector: str = ""
     has_file: bool = False
     accept: str = ""
+    required: bool = False
 
 
 # Shared JS helpers: visibility, CSS escaping, stable selectors, and label discovery.
@@ -99,11 +100,18 @@ _JS_HELPERS = r"""
     if (cand && cand.contains(el)) return stripOwn(cand, el);
     return '';
   };
+  // Avature & co. put the current value in a screen-reader span inside the label ("College? *Select an option").
+  const labelText = (lbl) => {
+    if (!lbl.querySelector('[aria-hidden="true"], .screenReaderVisibility, .sr-only, .visually-hidden, select')) return textOf(lbl);
+    const c = lbl.cloneNode(true);
+    c.querySelectorAll('[id$="-labelValue"], .screenReaderVisibility, .sr-only, .visually-hidden, select, option').forEach(n => n.remove());
+    return clean(c.textContent);
+  };
   const labelFor = (el) => {
     const id = el.id;
     if (id) {
       const lbl = document.querySelector(`label[for="${esc(id)}"]`);
-      if (lbl && textOf(lbl)) return textOf(lbl);
+      if (lbl && labelText(lbl)) return labelText(lbl);
     }
     const labelled = el.getAttribute('aria-labelledby');
     if (labelled) {
@@ -194,7 +202,13 @@ _EXTRACT_FIELDS_JS = (
       }
     }
     const box = el.closest('.field, .form-group, .application-question, [class*="field"], [class*="Field"], [class*="question"]');
-    if (box) {
+    const ownBox = (b) => {
+      // a wrapper around several questions would report another field's error
+      const names = new Set();
+      for (const c of b.querySelectorAll('input:not([type="hidden"]), select, textarea')) names.add(c.name || c.id || c);
+      return names.size <= 1;
+    };
+    if (box && ownBox(box)) {
       const err = box.querySelector('[class*="error"]:not(input):not(select):not(textarea), [role="alert"], .invalid-feedback');
       if (err && isVisible(err) && textOf(err)) return textOf(err).slice(0, 200);
     }
@@ -288,18 +302,32 @@ _FILE_INPUTS_JS = (
     + r"""
   // "Autofill from resume" widgets (Ashby, Workable…) re-parse and overwrite fields we already filled.
   const isAutofill = (el) => !!el.closest('[class*="autofill"], [class*="Autofill"], [data-testid*="autofill"]');
+  // Greenhouse & co. label the input "Attach"; the real name ("Resume/CV") is on the upload group.
+  const generic = /^(attach|upload|browse|choose( a)? file|select( a)? file|drop|or|replace|add file)\b/i;
   return Array.from(document.querySelectorAll('input[type="file"]')).filter(el => !isAutofill(el)).map(el => {
-    let label = labelFor(el);
-    const box = el.closest('fieldset, .field, .form-group, .application-question, [class*="upload"], [class*="Upload"], [class*="field"], [class*="Field"], [class*="question"], li, section');
-    if (box) {
-      const head = box.querySelector('legend, label, .application-label, [class*="label"], [class*="Label"], h3, h4');
-      if (head && textOf(head)) label = textOf(head) + ' ' + label;
+    const parts = [];
+    const own = labelFor(el);
+    if (own && !generic.test(own)) parts.push(own);
+    const group = el.closest('[role="group"][aria-labelledby], [aria-labelledby]');
+    if (group) {
+      const t = group.getAttribute('aria-labelledby').split(/\s+/).map(i => textOf(document.getElementById(i))).filter(Boolean).join(' ');
+      if (t) parts.push(t);
     }
+    let p = el.parentElement;
+    for (let i = 0; i < 6 && p && p !== document.body && parts.length < 2; i++, p = p.parentElement) {
+      const head = p.querySelector('legend, .upload-label, .application-label, [class*="label" i], label, h3, h4');
+      const t = head && !head.contains(el) ? textOf(head) : '';
+      if (t && !generic.test(t)) { parts.push(t); break; }
+    }
+    parts.push((el.id || '') + ' ' + (el.getAttribute('name') || ''));
+    const required = el.required || el.getAttribute('aria-required') === 'true' ||
+      !!(group && group.getAttribute('aria-required') === 'true') || /[\*✱]/.test(parts.slice(0, -1).join(' '));
     return {
       selector: buildSelector(el),
-      label: label.slice(0, 200),
+      label: clean(parts.join(' ')).slice(0, 200),
       has_file: !!(el.files && el.files.length),
       accept: el.getAttribute('accept') || '',
+      required,
     };
   });
 }
@@ -358,7 +386,7 @@ async def extract_fields(page: Page) -> list[FormField]:
                     label=str(item.get("label") or "")[:300],
                     field_type=str(item.get("field_type") or "text"),
                     required=bool(item.get("required")),
-                    options=[str(o) for o in item.get("options") or []][:60],
+                    options=[str(o) for o in item.get("options") or []][:400],
                     current_value=str(item.get("current_value") or ""),
                     selector=sel,
                     frame_selector=frame_selector,
@@ -386,6 +414,7 @@ async def extract_file_inputs(page: Page) -> list[FileInput]:
                     frame_selector=frame_selector,
                     has_file=bool(item.get("has_file")),
                     accept=str(item.get("accept") or ""),
+                    required=bool(item.get("required")),
                 )
             )
     return [f for f in out if f.selector]

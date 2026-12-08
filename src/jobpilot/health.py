@@ -70,6 +70,13 @@ def run_checks(*, test_llm: bool = False) -> list[Check]:
     else:
         checks.append(Check("Gmail (OTP)", "warn", "Not configured; email codes go to review", "Set GMAIL_ADDRESS + GMAIL_APP_PASSWORD"))
 
+    if s.telegram_bot_token and s.telegram_chat_id:
+        checks.append(Check("Telegram bot", "ok", "Share job links from your phone"))
+    elif s.telegram_bot_token:
+        checks.append(Check("Telegram bot", "warn", "Token set, chat id missing", "Message your bot once; it replies with the TELEGRAM_CHAT_ID to put in .env"))
+    else:
+        checks.append(Check("Telegram bot", "warn", "Not configured", "Create a bot with @BotFather and set TELEGRAM_BOT_TOKEN in .env"))
+
     try:
         companies = [c for c in load_companies().companies if c.get("enabled", True)]
         checks.append(Check("Job boards", "ok" if companies else "warn", f"{len(companies)} company boards enabled", "" if companies else "Add boards to config/companies.yaml"))

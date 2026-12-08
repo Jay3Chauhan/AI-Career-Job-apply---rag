@@ -1,6 +1,7 @@
 # Company job boards for discovery (public APIs, no login needed).
 # Token = the slug in the careers URL:
 #   boards.greenhouse.io/<token>   jobs.lever.co/<token>   jobs.ashbyhq.com/<token>
+#   workday_site: https://<tenant>.wdN.myworkdayjobs.com/<Site>    smartrecruiters_id: jobs.smartrecruiters.com/<id>
 # Each board is filtered to India/remote + relevant titles, then capped by `limit` (default 25).
 # All boards below were verified to have India engineering openings.
 
@@ -84,4 +85,85 @@ companies:
     enabled: true
   - name: "PostHog"
     ashby_board: "posthog"
+    enabled: true
+
+  # --- Greenhouse (more product companies with India AI/backend roles) ---
+  - name: "Glean"
+    greenhouse_board: "gleanwork"
+    enabled: true
+  - name: "HackerRank"
+    greenhouse_board: "hackerrank"
+    enabled: true
+  - name: "Harness"
+    greenhouse_board: "harnessinc"
+    enabled: true
+  - name: "Pure Storage"
+    greenhouse_board: "purestorage"
+    enabled: true
+  - name: "Appian"
+    greenhouse_board: "appian"
+    enabled: true
+
+  # --- MNCs on Workday (paste the career-site URL; India + your board_queries are searched) ---
+  # Applying on Workday needs a one-time account per company: LIVE runs create it with your
+  # email + COMMON_PASSWORD and read the verification email from Gmail.
+  - name: "Citi"
+    workday_site: "https://citi.wd5.myworkdayjobs.com/2"
+    enabled: true
+  - name: "Accenture"
+    workday_site: "https://accenture.wd103.myworkdayjobs.com/AccentureCareers"
+    limit: 15
+    enabled: true
+  - name: "NVIDIA"
+    workday_site: "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite"
+    enabled: true
+  - name: "Salesforce"
+    workday_site: "https://salesforce.wd12.myworkdayjobs.com/External_Career_Site"
+    enabled: true
+  - name: "Adobe"
+    workday_site: "https://adobe.wd5.myworkdayjobs.com/external_experienced"
+    enabled: true
+  - name: "Intel"
+    workday_site: "https://intel.wd1.myworkdayjobs.com/External"
+    enabled: true
+  - name: "Mastercard"
+    workday_site: "https://mastercard.wd1.myworkdayjobs.com/CorporateCareers"
+    enabled: true
+  - name: "Barclays"
+    workday_site: "https://barclays.wd3.myworkdayjobs.com/External_Career_Site_Barclays"
+    enabled: true
+  - name: "Morgan Stanley"
+    workday_site: "https://ms.wd5.myworkdayjobs.com/External"
+    enabled: true
+  - name: "Target"
+    workday_site: "https://target.wd5.myworkdayjobs.com/targetcareers"
+    enabled: true
+  - name: "HP"
+    workday_site: "https://hp.wd5.myworkdayjobs.com/ExternalCareerSite"
+    enabled: true
+  - name: "Motorola Solutions"
+    workday_site: "https://motorolasolutions.wd5.myworkdayjobs.com/Careers"
+    enabled: true
+  - name: "Thomson Reuters"
+    workday_site: "https://thomsonreuters.wd5.myworkdayjobs.com/External_Career_Site"
+    enabled: true
+  - name: "PayPal"
+    workday_site: "https://paypal.wd1.myworkdayjobs.com/jobs"
+    enabled: true
+  - name: "Workday"
+    workday_site: "https://workday.wd5.myworkdayjobs.com/Workday"
+    enabled: true
+  - name: "CrowdStrike"
+    workday_site: "https://crowdstrike.wd5.myworkdayjobs.com/crowdstrikecareers"
+    enabled: true
+  - name: "Cadence"
+    workday_site: "https://cadence.wd1.myworkdayjobs.com/External_Careers"
+    enabled: true
+
+  # --- MNCs on SmartRecruiters (company id from jobs.smartrecruiters.com/<id>) ---
+  - name: "Bosch"
+    smartrecruiters_id: "BoschGroup"
+    enabled: true
+  - name: "Western Digital"
+    smartrecruiters_id: "WesternDigital"
     enabled: true

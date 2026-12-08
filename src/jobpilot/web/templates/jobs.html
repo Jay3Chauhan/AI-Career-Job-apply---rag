@@ -7,6 +7,7 @@
     <p class="sub">Everything discovered or added by hand. Filters apply instantly.</p>
   </div>
   <div class="head-actions">
+    <a class="btn secondary" href="/export/jobs.csv" title="Download a CSV — import it into Google Sheets or Excel">⬇ CSV</a>
     <form hx-post="/controls/discover" hx-target="#toasts" hx-swap="afterbegin" hx-disabled-elt="find button">
       <button class="btn secondary"><span class="btn-label">⟳ Discover</span><span class="spinner htmx-indicator"></span></button>
     </form>

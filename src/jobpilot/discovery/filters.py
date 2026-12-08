@@ -22,7 +22,10 @@ NON_TECH_RE = re.compile(
     r"collection|campaign|hr\b|human resources|office|executive assistant|partner manager|"
     r"solutions consultant|sales engineer|pre-?sales|seller|industry executive|geotechnical|"
     r"manufacturing|mechanical|civil|electrical|field service|power generation|construction|"
-    r"facilities|controls engineer|hardware quality|data center (?:development|equipment|modular))\b",
+    r"facilities|controls engineer|hardware quality|data center (?:development|equipment|modular)|"
+    r"technical support|support engineer|salesforce developer|servicenow developer|boomi|sap\b|"
+    r"layout|cad\b|physical design|rtl|analog|verification engineer|design engineer|"
+    r"in test|sdet|qa engineer|quality assurance|test engineer|cyber detection)\b",
     re.I,
 )
 TOO_SENIOR_RE = re.compile(
@@ -53,6 +56,7 @@ def _years() -> float:
 def clear_caches() -> None:
     _targets.cache_clear()
     _years.cache_clear()
+    _focus.cache_clear()
 
 
 def title_relevance(title: str) -> tuple[float, str]:
@@ -72,7 +76,19 @@ def title_relevance(title: str) -> tuple[float, str]:
     best = max((fuzz.token_set_ratio(t.lower(), role) for role in _targets()), default=60) / 100.0
     if SENIOR_RE.search(t) and years < 4:
         best -= 0.1
+    focus, boost = _focus()
+    if focus is not None and focus.search(t):
+        best += boost
     return max(0.05, min(1.0, best)), ""
+
+
+@lru_cache(maxsize=1)
+def _focus() -> tuple[re.Pattern[str] | None, float]:
+    search = load_search()
+    terms = [re.escape(str(k).strip()) for k in search.focus_keywords if str(k).strip()]
+    if not terms:
+        return None, 0.0
+    return re.compile(r"(?<![a-z])(" + "|".join(terms) + r")(?![a-z])", re.I), float(search.focus_boost)
 
 
 def board_prefilter(title: str, location: str) -> tuple[bool, str]:

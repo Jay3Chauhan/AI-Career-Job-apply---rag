@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +16,38 @@ from jobpilot.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
+# One Chrome process per profile: tasks in this process take turns, other processes are detected via Chrome's lock.
+_PROFILE_LOCKS: dict[str, threading.Lock] = {}
+_PROFILE_GUARD = threading.Lock()
+_PROFILE_IN_USE_RE = re.compile(
+    r"existing browser session|profile (is )?already in use|ProcessSingleton|SingletonLock", re.I
+)
+
+
+class ProfileBusy(RuntimeError):
+    """The persistent browser profile is held by another window or task."""
+
+
+def _profile_lock(path: Path) -> threading.Lock:
+    key = str(path.resolve()).lower()
+    with _PROFILE_GUARD:
+        return _PROFILE_LOCKS.setdefault(key, threading.Lock())
+
+
+def _check_cancel() -> None:
+    from jobpilot.activity import check_cancel
+
+    check_cancel()
+
+
+def _note(msg: str) -> None:
+    try:
+        from jobpilot.activity import log
+
+        log(msg, "warn")
+    except Exception:
+        logger.warning(msg)
+
 
 def run_sync(coro: Any) -> Any:
     """Run an async coroutine from synchronous code."""
@@ -22,11 +57,13 @@ def run_sync(coro: Any) -> Any:
 class BrowserSession:
     """Patchright persistent browser context for job applications."""
 
-    def __init__(self, *, headless: bool | None = None, slow_mo: int = 75) -> None:
+    def __init__(self, *, headless: bool | None = None, slow_mo: int = 75, wait_s: float = 900) -> None:
         settings = get_settings()
         self._headless = settings.headless if headless is None else headless
         self._slow_mo = slow_mo
         self._profile_dir = settings.browser_profile_dir
+        self._wait_s = wait_s
+        self._lease: threading.Lock | None = None
         self._playwright: Playwright | None = None
         self._context: BrowserContext | None = None
         self._page: Page | None = None
@@ -37,46 +74,91 @@ class BrowserSession:
             raise RuntimeError("BrowserSession not started; call start() first")
         return self._context
 
+    async def _acquire_lease(self, deadline: float) -> None:
+        lease = _profile_lock(self._profile_dir)
+        warned = False
+        while not lease.acquire(blocking=False):
+            if not warned:
+                _note("Waiting for the browser — another JobPilot task is using it")
+                warned = True
+            if time.monotonic() > deadline:
+                raise ProfileBusy("Another JobPilot task kept the browser busy; try again when it finishes")
+            _check_cancel()
+            await asyncio.sleep(2)
+        self._lease = lease
+
+    def _release_lease(self) -> None:
+        if self._lease is not None:
+            self._lease.release()
+            self._lease = None
+
+    async def _launch(self, launch_args: dict[str, Any]) -> BrowserContext:
+        assert self._playwright is not None
+        last_err: Exception | None = None
+        for channel in ("chrome", "msedge", "chromium", None):
+            try:
+                kwargs = {**launch_args, **({"channel": channel} if channel else {})}
+                ctx = await self._playwright.chromium.launch_persistent_context(**kwargs)
+                logger.info("Browser launched with channel=%s", channel or "bundled")
+                return ctx
+            except Exception as exc:
+                if _PROFILE_IN_USE_RE.search(str(exc)):
+                    raise ProfileBusy(str(exc)) from exc
+                last_err = exc
+                logger.debug("Channel %s unavailable: %s", channel, exc)
+        raise RuntimeError(f"No usable browser (install Google Chrome): {last_err}")
+
     async def start(self) -> None:
         if self._context is not None:
             return
-        self._playwright = await async_playwright().start()
-        launch_args: dict[str, Any] = {
-            "user_data_dir": str(self._profile_dir),
-            "headless": self._headless,
-            "slow_mo": self._slow_mo,
-            "viewport": {"width": 1366, "height": 900},
-            "locale": "en-US",
-        }
-        last_err: Exception | None = None
-        for channel in ("chrome", "msedge", "chromium"):
-            try:
-                self._context = await self._playwright.chromium.launch_persistent_context(
-                    channel=channel,
-                    **launch_args,
-                )
-                logger.info("Browser launched with channel=%s", channel)
-                break
-            except Exception as exc:
-                last_err = exc
-                logger.debug("Channel %s unavailable: %s", channel, exc)
-        if self._context is None:
-            self._context = await self._playwright.chromium.launch_persistent_context(
-                **launch_args,
-            )
+        deadline = time.monotonic() + self._wait_s
+        await self._acquire_lease(deadline)
+        try:
+            self._playwright = await async_playwright().start()
+            launch_args: dict[str, Any] = {
+                "user_data_dir": str(self._profile_dir),
+                "headless": self._headless,
+                "slow_mo": self._slow_mo,
+                "viewport": {"width": 1366, "height": 900},
+                "locale": "en-US",
+            }
+            warned = False
+            while True:
+                try:
+                    self._context = await self._launch(launch_args)
+                    break
+                except ProfileBusy:
+                    if time.monotonic() > deadline:
+                        raise ProfileBusy(
+                            "The JobPilot browser window (login window) is still open — close it, then retry"
+                        ) from None
+                    if not warned:
+                        _note("The JobPilot browser window is open (login window?) — close it and the run continues")
+                        warned = True
+                    _check_cancel()
+                    await asyncio.sleep(3)
+        except BaseException:
+            await self.stop()
+            raise
         if self._context.pages:
             self._page = self._context.pages[0]
         else:
             self._page = await self._context.new_page()
 
     async def stop(self) -> None:
-        if self._context is not None:
-            await self._context.close()
-            self._context = None
-            self._page = None
-        if self._playwright is not None:
-            await self._playwright.stop()
-            self._playwright = None
+        try:
+            if self._context is not None:
+                try:
+                    await self._context.close()
+                except Exception:
+                    logger.debug("context close failed", exc_info=True)
+                self._context = None
+                self._page = None
+            if self._playwright is not None:
+                await self._playwright.stop()
+                self._playwright = None
+        finally:
+            self._release_lease()
 
     async def new_page(self) -> Page:
         self._page = await self.context.new_page()

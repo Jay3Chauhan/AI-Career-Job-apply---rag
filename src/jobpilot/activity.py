@@ -190,15 +190,30 @@ def task(kind: str, title: str = "", *, task_id: int | None = None) -> Iterator[
     except TaskCancelled:
         log(f"■ {title or kind} stopped by user", "warn")
         finish_task(tid, "cancelled", summary=summary)
+        _notify_done(kind, title, summary, "cancelled")
     except Exception as exc:
         log(f"✖ {title or kind} failed: {exc}", "error")
         finish_task(tid, "failed", summary=summary, error=f"{type(exc).__name__}: {exc}")
+        _notify_done(kind, title, {**summary, "error": str(exc)[:200]}, "failed")
         raise
     else:
         log(f"✔ {title or kind} finished", "ok")
         finish_task(tid, "success", summary=summary)
+        _notify_done(kind, title, summary, "success")
     finally:
         _current_task.reset(token)
+
+
+def _notify_done(kind: str, title: str, summary: dict[str, Any], status: str) -> None:
+    """Phone summary for long tasks (single-job applies already report per job)."""
+    if kind not in ("discover", "apply", "match"):
+        return
+    try:
+        from jobpilot.telegram_bot import notify_task_done
+
+        notify_task_done(title or kind, summary, status)
+    except Exception as exc:
+        logger.warning("Telegram task notification failed: %s", exc)
 
 
 def recent_tasks(limit: int = 8) -> list[TaskRun]:

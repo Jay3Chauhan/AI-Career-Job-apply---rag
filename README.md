@@ -142,6 +142,29 @@ Everything else can be done from the dashboard:
 
 `DRY_RUN=true` (default in `.env`) fills forms and takes screenshots but does **not** click final Submit.
 
+Any company career site works as a manual link — Workday (`*.myworkdayjobs.com`), Avature (Deloitte USI), SuccessFactors, or any page with `JobPosting` structured data. The title / company / location are read from the page (e.g. `usijobs.deloitte.com/...` → *Deloitte · Hyderabad*).
+
+**Sites that need an account** (Deloitte, Workday tenants…): a LIVE run creates it with your profile email + `COMMON_PASSWORD` (per-site variant, stored under **Accounts**) and verifies the email via Gmail. A dry run never creates accounts — it fills the registration page and stops. If a login/captcha blocks the run, the job page shows **🔑 Open in JobPilot browser** — sign in there, close the window, press Apply again.
+
+### From your phone (Telegram bot)
+
+1. In Telegram, open **@BotFather** → `/newbot` → copy the token into `.env` as `TELEGRAM_BOT_TOKEN=…`.
+2. Restart the dashboard, open your bot and send `/start` — it replies with your chat id. Put it in `.env` as `TELEGRAM_CHAT_ID=…` and restart again.
+3. Check: `jobpilot telegram --test` sends a test message.
+
+Then, on the phone: open a job in LinkedIn / Naukri / a company site → **Share → Telegram → your bot**. The bot reads it, queues it and offers **▶ Apply now / 🧪 Dry run / ✉️ Outreach / ⏭ Skip**. After each job it messages the result (screenshot on success or when it needs you); a clean dry run gets a **🚀 Submit LIVE** button. Questions it can't answer arrive with tap-to-answer buttons — or *reply* to the question with your answer; answers go into the answer bank.
+
+Commands: `/status` `/queue` `/review` `/apply 5` `/discover` `/mode` `/stop` `/outreach <job id>`. The bot runs inside `jobpilot dashboard` (only one process may poll a token; `jobpilot telegram` runs it alone when the dashboard is off). It only answers `TELEGRAM_CHAT_ID`.
+
+### Referrals and cold email
+
+Job page → **Referral & cold outreach** (or the bot's ✉️ button) writes, from your resume and the job description only:
+a LinkedIn connection note (≤300 chars), the referral ask after they accept, an email to a recruiter / hiring manager, and a follow-up — plus LinkedIn/Google search links to find recruiters, engineering managers and engineers at that company. Nothing is sent automatically and no contact or email address is guessed: copy the text, or use **✉ Open in mail**.
+
+### Tracking sheet
+
+**Jobs → ⬇ CSV** downloads every job with its latest attempt. In Google Sheets: *File → Import → Upload* (replace sheet) to refresh.
+
 ### What the dashboard shows
 
 - **Top bar**: a spinner chip with progress for whatever is running (discover / match / apply), and the Dry-run / LIVE mode switch.
@@ -160,8 +183,9 @@ Everything else can be done from the dashboard:
 | `.env` | API keys, Gmail App Password, `COMMON_PASSWORD`, `DRY_RUN` |
 | `config/profile.yaml` | Name, phone, CTC, skills, locations, `experience.current_start`, `screening` facts (see below) |
 | `config/answers.yaml` | Screening Q&A |
-| `config/search.yaml` | Keywords, portals, caps, match threshold |
-| `config/companies.yaml` | Greenhouse / Lever / Ashby board tokens |
+| `config/search.yaml` | Keywords, `board_queries` (searched on MNC Workday/SmartRecruiters sites), `focus_keywords` (AI / GenAI / RAG / FastAPI titles ranked first), `pacing.max_per_company_30d`, match threshold |
+| `config/companies.yaml` | Greenhouse / Lever / Ashby tokens, `workday_site` (NVIDIA, Citi, Accenture, Adobe, Intel, Salesforce…), `smartrecruiters_id` (Bosch…) |
+| `data/photo.jpg` | Passport-style photo for forms that require one (`files.photo` in profile) |
 | `config/urls.txt` | Manual job URLs |
 | `data/resume.pdf` | Resume (then run `jobpilot ingest`) |
 
@@ -202,6 +226,9 @@ Anything not covered by the profile, the answer bank or the resume goes to **Rev
 - **Gmail IMAP** for email OTP / verification links
 - **Dashboard** (FastAPI + HTMX) with review queue
 - **Scheduler** with working hours, daily caps, ntfy/Telegram
+- **Telegram bot**: share links from the phone, apply / dry-run / skip, answer review questions, results with screenshots
+- **Outreach drafts**: referral note, recruiter email, follow-up (drafts only)
+- **Site accounts**: auto sign-up / log-in on LIVE runs, email verification via Gmail, per-company application caps
 
 ---
 
@@ -238,7 +265,8 @@ jobpilot dashboard
 | `jobpilot queue <url>...` | Add job links to the queue |
 | `jobpilot apply` | Apply queued jobs (`--limit 5`, `--dry-run/--live`, `--job-url`, `--job-id`) |
 | `jobpilot browser [url]` | Open the persistent browser profile to log in once (LinkedIn, Naukri…) |
-| `jobpilot dashboard` | Admin UI at `:8080` |
+| `jobpilot dashboard` | Admin UI at `:8080` (+ Telegram bot when configured) |
+| `jobpilot telegram` | Run only the Telegram bot (`--test` sends a test message) |
 | `jobpilot scheduler` | 24/7 loops |
 | `jobpilot status` | Counts |
 
@@ -257,6 +285,9 @@ jobpilot dashboard
 | A job keeps going to *Needs review* | Open **Review**, answer the question once — it's saved to the answer bank and reused for every similar form |
 | "Captcha" / "Login required" review item | Open the job link, solve it by hand (or `jobpilot browser <url>` to log in once), then *Retry* the job |
 | LinkedIn / Naukri search returns nothing | They block anonymous automation; log in once with `jobpilot browser`, or paste their job links manually |
+| "profile is already in use" / "Waiting for the browser" | The JobPilot login window is open — close it; the apply continues by itself (it waits up to 15 min) |
+| "maximum number of applications" | The company caps applications (e.g. Sarvam: 60 days); JobPilot skips its other jobs automatically |
+| Telegram bot silent | `jobpilot doctor` → *Telegram bot*; only one process can poll a token (close other `jobpilot telegram` windows) |
 | Nothing happens after a button click | Check the top bar / **Activity** — another task of the same type may already be running |
 
 ---

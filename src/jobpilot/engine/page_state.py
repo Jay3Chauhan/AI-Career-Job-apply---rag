@@ -24,6 +24,7 @@ class PageState(str, Enum):
     captcha = "captcha"
     job_closed = "job_closed"
     already_applied = "already_applied"
+    limit_reached = "limit_reached"  # site refuses more applications from this candidate for now
     error = "error"
     unknown = "unknown"
 
@@ -34,9 +35,11 @@ class PageInfo:
     url: str
     visible_fields: int = 0
     password_fields: int = 0
+    resume_inputs: int = 0
     captcha_widget: bool = False  # interactive captcha present (blocks a live submit)
     has_apply_cta: bool = False
     reason: str = ""
+    banner: str = ""
 
 
 _SUCCESS_PHRASES = (
@@ -55,6 +58,14 @@ _SUCCESS_PHRASES = (
     "we have received your application",
     "we've received your application",
     "your application is on its way",
+)
+_LIMIT_PHRASES = (
+    "maximum number of applications",
+    "couldn't submit your application",
+    "could not submit your application",
+    "unable to submit your application",
+    "too many applications",
+    "application limit",
 )
 _ALREADY_PHRASES = (
     "you have already applied",
@@ -119,15 +130,19 @@ _PAGE_PROBE_JS = r"""
     return r.width > 2 && r.height > 2;
   };
   const re = new RegExp(applyRe, 'i');
-  let fields = 0, passwords = 0;
+  let fields = 0, passwords = 0, files = 0;
   for (const el of document.querySelectorAll('input, select, textarea')) {
     const t = (el.getAttribute('type') || '').toLowerCase();
     if (['hidden', 'submit', 'button', 'image', 'search', 'reset'].includes(t)) continue;
     if (el.closest('header, nav, footer, [role="search"], #onetrust-consent-sdk')) continue;
     if (el.getAttribute('aria-hidden') === 'true' && t !== 'radio' && t !== 'checkbox') continue;
-    if (!vis(el) && t !== 'file') continue;
+    if (t === 'file') {
+      // "Select your resume" steps hide the input behind an Upload / From Device button.
+      if (/resume|cv|curriculum/i.test((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('accept') || ''))) files++;
+      continue;
+    }
+    if (!vis(el)) continue;
     if (t === 'password') { passwords++; continue; }
-    if (t === 'file') continue;
     fields++;
   }
   let captcha = false;
@@ -149,7 +164,15 @@ _PAGE_PROBE_JS = r"""
     const t = (el.innerText || el.value || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
     if (t && t.length < 50 && re.test(t) && vis(el)) { cta = true; break; }
   }
-  return { fields, passwords, captcha, cta };
+  // Status banners and headings: success / "couldn't submit" messages, read even when the form is still in the DOM.
+  const banners = [];
+  for (const el of document.querySelectorAll('[role="alert"], [role="status"], [class*="success" i], [class*="confirm" i], [class*="thank" i], [class*="error" i], [class*="warning" i], h1, h2, h3')) {
+    if (!vis(el)) continue;
+    const t = (el.innerText || '').replace(/\s+/g, ' ').trim();
+    if (t && t.length < 400) banners.push(t);
+    if (banners.length > 40) break;
+  }
+  return { fields, passwords, files, captcha, cta, banner: banners.join(' | ') };
 }
 """
 
@@ -159,7 +182,7 @@ def _has(text: str, phrases: tuple[str, ...]) -> bool:
 
 
 async def _probe(page: Page) -> dict[str, object]:
-    totals = {"fields": 0, "passwords": 0, "captcha": False, "cta": False}
+    totals: dict[str, object] = {"fields": 0, "passwords": 0, "files": 0, "captcha": False, "cta": False, "banner": ""}
     for frame in [page.main_frame, *[f for f in page.frames if f.parent_frame == page.main_frame]]:
         url = (frame.url or "").lower()
         if frame != page.main_frame and (not url or "recaptcha" in url or "hcaptcha" in url):
@@ -170,8 +193,10 @@ async def _probe(page: Page) -> dict[str, object]:
             continue
         totals["fields"] = int(totals["fields"]) + int(res.get("fields", 0))
         totals["passwords"] = int(totals["passwords"]) + int(res.get("passwords", 0))
+        totals["files"] = int(totals["files"]) + int(res.get("files", 0))
         totals["captcha"] = bool(totals["captcha"]) or bool(res.get("captcha"))
         totals["cta"] = bool(totals["cta"]) or bool(res.get("cta"))
+        totals["banner"] = f"{totals['banner']} | {res.get('banner') or ''}".strip(" |")
     return totals
 
 
@@ -188,6 +213,7 @@ async def inspect_page(page: Page) -> PageInfo:
         url=url,
         visible_fields=fields,
         password_fields=passwords,
+        resume_inputs=int(probe.get("files") or 0),
         captcha_widget=bool(probe["captcha"]),
         has_apply_cta=bool(probe["cta"]),
     )
@@ -197,6 +223,12 @@ async def inspect_page(page: Page) -> PageInfo:
         info.reason = reason
         return info
 
+    banner = str(probe.get("banner") or "").lower()
+    info.banner = banner[:500]
+    if _has(banner, _LIMIT_PHRASES) or (fields <= 2 and _has(text, _LIMIT_PHRASES)):
+        return done(PageState.limit_reached, "site refused: application limit")
+    if _has(banner, _SUCCESS_PHRASES):
+        return done(PageState.success, "confirmation banner")
     if fields <= 2 and (_has(text, _SUCCESS_PHRASES) or re.search(r"/(thanks|thank-you|confirmation|submitted)\b", u)):
         return done(PageState.success, "confirmation text")
     if _has(text, _ALREADY_PHRASES):
@@ -206,9 +238,9 @@ async def inspect_page(page: Page) -> PageInfo:
     if fields == 0 and (_has(text, _BOT_WALL_PHRASES) or "just a moment" in text[:200]):
         return done(PageState.captcha, "bot-check wall")
     if passwords:
-        if passwords >= 2 or any(p in text for p in ("create account", "create an account", "sign up", "register")):
-            if fields <= 6:
-                return done(PageState.signup, "account creation form")
+        # A long form that also sets a password (Avature/Taleo "personal information") is a form step.
+        if passwords >= 2 and fields <= 6:
+            return done(PageState.signup, "account creation form")
         if fields <= 4:
             return done(PageState.login, "password field")
     if re.search(r"/(login|signin|sign-in|auth/|oauth|accounts/login)", u) and fields <= 4:
@@ -223,6 +255,8 @@ async def inspect_page(page: Page) -> PageInfo:
         return done(PageState.error if "404" not in text[:300] else PageState.job_closed, "error page")
     if info.has_apply_cta:
         return done(PageState.job_page, "apply button, no form yet")
+    if int(probe.get("files") or 0):
+        return done(PageState.form_step, "resume upload step")
     return done(PageState.unknown, "no fields or apply button")
 
 

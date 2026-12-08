@@ -177,6 +177,188 @@ async def fetch_ashby_board(
     return _rank_and_cap(rows, limit)
 
 
+def _search_terms() -> list[str]:
+    from jobpilot.config_loader import load_search
+
+    search = load_search()
+    terms = [str(t) for t in (search.board_queries or search.keywords)]
+    return list(dict.fromkeys(terms))[:8]
+
+
+async def _workday_post(client: httpx.AsyncClient, url: str, body: dict[str, Any]) -> dict[str, Any] | None:
+    """POST with backoff: Workday rate-limits bursts (429) and sometimes answers with an empty body."""
+    for attempt in range(4):
+        try:
+            resp = await client.post(url, json=body)
+            if resp.status_code == 200 and resp.content:
+                return resp.json()
+            if resp.status_code not in (429, 500, 502, 503) and resp.content:
+                return None
+        except (httpx.HTTPError, ValueError):
+            pass
+        await asyncio.sleep(2.0 * (attempt + 1))
+    return None
+
+
+def _india_facet(facets: list[dict[str, Any]], param: str = "") -> dict[str, list[str]]:
+    """Find the country facet value for India anywhere in Workday's (nested) facet tree."""
+    for facet in facets:
+        p = str(facet.get("facetParameter") or param)
+        for v in facet.get("values") or []:
+            if v.get("values"):
+                found = _india_facet([v], p)
+                if found:
+                    return found
+            if str(v.get("descriptor", "")).strip().lower() == "india" and "country" in p.lower() and v.get("id"):
+                return {p: [v["id"]]}
+    return {}
+
+
+_WORKDAY_RE = re.compile(r"https?://([^/]+\.myworkdayjobs\.com)/(?:[a-z]{2}-[A-Z]{2}/)?([^/?#]+)")
+
+
+async def fetch_workday_board(
+    site_url: str,
+    company_name: str = "",
+    *,
+    limit: int = DEFAULT_BOARD_LIMIT,
+    stats: dict[str, int] | None = None,
+) -> list[JobDict]:
+    """Workday career site (most MNCs): keyword searches filtered to India via the site's country facet."""
+    stats = stats if stats is not None else {}
+    m = _WORKDAY_RE.match(site_url.strip())
+    if not m:
+        raise ValueError(f"not a Workday site URL: {site_url}")
+    host, site = m.groups()
+    tenant = host.split(".")[0]
+    api = f"https://{host}/wday/cxs/{tenant}/{site}"
+    seen: set[str] = set()
+    rows: list[JobDict] = []
+    async with httpx.AsyncClient(timeout=45.0, headers={**_HEADERS, "Accept": "application/json"}) as client:
+        first = await _workday_post(client, f"{api}/jobs", {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": ""})
+        if first is None:
+            raise RuntimeError("Workday site did not answer (rate-limited or wrong site URL)")
+        facets = _india_facet(first.get("facets") or [])
+        india_filtered = bool(facets)
+        for term in _search_terms():
+            data = await _workday_post(
+                client,
+                f"{api}/jobs",
+                {"appliedFacets": facets, "limit": 20, "offset": 0, "searchText": term if india_filtered else f"{term} India"},
+            )
+            for post in (data or {}).get("jobPostings") or []:
+                path = str(post.get("externalPath") or "")
+                if not path or path in seen:
+                    continue
+                seen.add(path)
+                stats["listed"] = stats.get("listed", 0) + 1
+                loc = str(post.get("locationsText") or "")
+                if india_filtered and re.match(r"^\d+ locations?$", loc, re.I):
+                    loc = "India (multiple locations)"
+                elif india_filtered and "india" not in loc.lower():
+                    loc = f"{loc}, India" if loc else "India"
+                title = str(post.get("title") or "").strip()
+                if not _keep(title, loc, stats):
+                    continue
+                rows.append(
+                    {
+                        "title": title,
+                        "company": company_name or tenant.title(),
+                        "location": loc,
+                        "url": f"https://{host}/{site}{path}",
+                        "description": "",
+                        "source": "workday",
+                        "ats": "workday",
+                        "raw": {"board": site_url, "path": path, "posted": post.get("postedOn")},
+                    }
+                )
+        rows = _rank_and_cap(rows, limit)
+        sem = asyncio.Semaphore(4)
+
+        async def _describe(r: JobDict) -> None:
+            async with sem:
+                try:
+                    d = await client.get(f"{api}{r['raw']['path']}")
+                    if d.status_code == 200 and d.content:
+                        r["description"] = _strip_html((d.json().get("jobPostingInfo") or {}).get("jobDescription", ""))[:6000]
+                except Exception:
+                    pass
+
+        await asyncio.gather(*(_describe(r) for r in rows))
+    return rows
+
+
+async def fetch_smartrecruiters_board(
+    company_id: str,
+    company_name: str = "",
+    *,
+    limit: int = DEFAULT_BOARD_LIMIT,
+    stats: dict[str, int] | None = None,
+) -> list[JobDict]:
+    """SmartRecruiters public postings API, India only."""
+    stats = stats if stats is not None else {}
+    rows: list[JobDict] = []
+    seen: set[str] = set()
+    async with httpx.AsyncClient(timeout=45.0, headers=_HEADERS) as client:
+        for term in _search_terms():
+            resp = await client.get(
+                f"https://api.smartrecruiters.com/v1/companies/{company_id}/postings",
+                params={"country": "in", "limit": 50, "q": term},
+            )
+            if resp.status_code != 200:
+                continue
+            for post in resp.json().get("content") or []:
+                pid = str(post.get("id") or "")
+                if not pid or pid in seen:
+                    continue
+                seen.add(pid)
+                stats["listed"] = stats.get("listed", 0) + 1
+                loc_d = post.get("location") or {}
+                loc = ", ".join(x for x in (loc_d.get("city"), loc_d.get("region"), "India") if x)
+                if loc_d.get("remote"):
+                    loc += " (Remote)"
+                title = str(post.get("name") or "").strip()
+                if not _keep(title, loc, stats):
+                    continue
+                rows.append(
+                    {
+                        "title": title,
+                        "company": company_name or (post.get("company") or {}).get("name") or company_id,
+                        "location": loc,
+                        "url": f"https://jobs.smartrecruiters.com/{company_id}/{pid}",
+                        "description": "",
+                        "source": "smartrecruiters",
+                        "ats": "smartrecruiters",
+                        "raw": {"id": pid, "board": company_id, "ref": post.get("ref")},
+                    }
+                )
+        rows = _rank_and_cap(rows, limit)
+        sem = asyncio.Semaphore(4)
+
+        async def _describe(r: JobDict) -> None:
+            async with sem:
+                try:
+                    d = await client.get(str(r["raw"]["ref"]))
+                    if d.status_code == 200:
+                        sections = (d.json().get("jobAd") or {}).get("sections") or {}
+                        text = " ".join(str((s or {}).get("text", "")) for s in sections.values() if isinstance(s, dict))
+                        r["description"] = _strip_html(text)[:6000]
+                except Exception:
+                    pass
+
+        await asyncio.gather(*(_describe(r) for r in rows if r["raw"].get("ref")))
+    return rows
+
+
+_BOARD_FETCHERS = (
+    ("greenhouse_board", fetch_greenhouse_board),
+    ("lever_board", fetch_lever_board),
+    ("ashby_board", fetch_ashby_board),
+    ("workday_site", fetch_workday_board),
+    ("smartrecruiters_id", fetch_smartrecruiters_board),
+)
+
+
 async def discover_ats_from_companies(
     companies: list[dict[str, Any]],
     *,
@@ -190,7 +372,7 @@ async def discover_ats_from_companies(
         name = company.get("name", "")
         limit = int(company.get("limit", DEFAULT_BOARD_LIMIT))
         out: list[JobDict] = []
-        for key, fn in (("greenhouse_board", fetch_greenhouse_board), ("lever_board", fetch_lever_board), ("ashby_board", fetch_ashby_board)):
+        for key, fn in _BOARD_FETCHERS:
             token = company.get(key)
             if not token:
                 continue

@@ -2,13 +2,32 @@
 
 # Target roles (also used to rank titles). preferred_roles in profile.yaml are added automatically.
 keywords:
-  - "Software Engineer"
-  - "Backend Engineer"
-  - "Python Developer"
   - "AI Engineer"
   - "Generative AI Engineer"
+  - "GenAI Engineer"
+  - "LLM Engineer"
+  - "Applied AI Engineer"
+  - "AI/ML Engineer"
   - "Machine Learning Engineer"
+  - "Python Developer"
+  - "Python Backend Engineer"
+  - "Backend Engineer"
+  - "Software Engineer"
   - "Full Stack Engineer"
+
+# Searched on Workday / SmartRecruiters boards (MNC career sites); keep it short — one API call each.
+board_queries:
+  - "Generative AI"
+  - "AI Engineer"
+  - "LLM"
+  - "Machine Learning Engineer"
+  - "Python"
+  - "Backend Engineer"
+  - "Software Engineer"
+
+# Titles containing any of these get a ranking boost (your focus area).
+focus_keywords: ["AI", "GenAI", "Gen AI", "Generative", "LLM", "RAG", "ML", "Machine Learning", "NLP", "Python", "FastAPI", "Agentic", "Agent", "Data Scientist"]
+focus_boost: 0.12
 
 locations:
   - "Bengaluru"
@@ -86,6 +105,8 @@ pacing:
   max_delay_seconds: 25
   max_parallel_workers: 1
   validation_retries: 3
+  # live submissions per company in a rolling 30 days (many ATS block after ~3, and recruiters notice spam)
+  max_per_company_30d: 3
 
 cover_letter:
   enabled: true

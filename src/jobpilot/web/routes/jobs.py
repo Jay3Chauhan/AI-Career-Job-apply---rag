@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import csv
+import io
 import math
 import re
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
 from sqlalchemy import func, or_
 from sqlmodel import Session, col, select
 
 from jobpilot.db.models import Application, Job, JobStatus, ReviewItem, utcnow
+from jobpilot.db.session import get_session
+from jobpilot.outreach import drafts_for_job, outreach_context
 from jobpilot.web.deps import get_db, is_htmx, template_context, templates, toast
 from jobpilot.web.tasks import TaskBusy
 
@@ -199,6 +203,42 @@ def jobs_bulk(request: Request, session: Session = Depends(get_db), action: str 
     return resp
 
 
+@router.post("/jobs/{job_id}/outreach")
+def job_outreach(request: Request, job_id: int) -> object:
+    try:
+        drafts_for_job(job_id, refresh=True)
+    except ValueError:
+        raise HTTPException(404, "Job not found") from None
+    with get_session() as db:
+        job = db.get(Job, job_id)
+        return templates.TemplateResponse(
+            request, "partials/outreach.html", template_context(request, job=job, outreach=outreach_context(job))
+        )
+
+
+@router.get("/export/jobs.csv")
+def export_jobs_csv(session: Session = Depends(get_db)) -> Response:
+    """Job tracker as CSV (File → Import in Google Sheets / Excel)."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["id", "status", "score", "title", "company", "location", "source", "url", "last_application", "applied_live", "error", "updated"])
+    last_app: dict[int, Application] = {}
+    for a in session.exec(select(Application).order_by(col(Application.id))).all():
+        last_app[a.job_id] = a
+    for j in session.exec(select(Job).order_by(col(Job.updated_at).desc())).all():
+        a = last_app.get(int(j.id or 0))
+        w.writerow([
+            j.id, j.status, f"{j.match_score or 0:.2f}", j.title, j.company, j.location, j.source, j.url,
+            a.status if a else "", "" if a is None else ("no" if a.dry_run else "yes"),
+            (a.error or "")[:200] if a else "", j.updated_at.strftime("%Y-%m-%d %H:%M") if j.updated_at else "",
+        ])
+    stamp = utcnow().strftime("%Y%m%d")
+    return Response(
+        buf.getvalue(), media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="jobpilot-jobs-{stamp}.csv"'},
+    )
+
+
 @router.get("/jobs/{job_id}")
 def job_detail(request: Request, job_id: int, session: Session = Depends(get_db)) -> object:
     job = session.get(Job, job_id)
@@ -217,6 +257,7 @@ def job_detail(request: Request, job_id: int, session: Session = Depends(get_db)
             job=job,
             applications=apps,
             reviews=reviews,
+            outreach=outreach_context(job),
             score_detail=raw.get("score_detail") or {},
             skip_reason=raw.get("skip_reason") or "",
             last_error=raw.get("last_error") or "",

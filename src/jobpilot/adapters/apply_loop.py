@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from typing import Any
 
 from patchright.async_api import Page
@@ -14,8 +16,8 @@ logger = logging.getLogger(__name__)
 PrepareFn = Callable[[Page], Awaitable[None]]
 
 _REVIEW_HINTS = {
-    "login": "Site needs a login. Log in once with `jobpilot browser <url>` (cookies are kept), then retry.",
-    "signup": "Site needs an account. Create it once with `jobpilot browser <url>`, then retry.",
+    "login": "Site needs a login. Use \"Open in JobPilot browser\" on the job page to log in once (cookies are kept), then retry.",
+    "signup": "Site needs an account. Use \"Open in JobPilot browser\" on the job page to create it once, then retry.",
     "email_verify": "Site is asking for an email/OTP code.",
     "captcha": "A captcha must be solved by a human.",
     "unknown": "No application form was found on the page.",
@@ -34,6 +36,31 @@ def _job_context(ctx: ApplyContext) -> dict[str, Any]:
         "source": job.source,
         "ats": job.ats,
     }
+
+
+async def _verify_by_email(page: Page, ctx: ApplyContext) -> str:
+    """Read the verification code / link from Gmail (IMAP) and use it. '' when not possible."""
+    from jobpilot.accounts.email_watcher import EmailWatcher, EmailWatcherError
+    from jobpilot.accounts.verify import _fill_otp_on_page
+    from jobpilot.db.models import utcnow
+
+    try:
+        watcher = EmailWatcher()
+    except EmailWatcherError:
+        return ""
+    log("Waiting for the verification email in Gmail (up to 2.5 min)…")
+    after = utcnow() - timedelta(minutes=10)
+    try:
+        found = await asyncio.to_thread(watcher.wait_for_otp, after, timeout_seconds=150, llm=ctx.llm)
+    except Exception as exc:
+        logger.warning("email verification failed: %s", exc)
+        return ""
+    if found.get("link"):
+        await page.goto(str(found["link"]), wait_until="domcontentloaded", timeout=90_000)
+        return "Opened the verification link from Gmail"
+    if found.get("otp") and await _fill_otp_on_page(page, str(found["otp"])):
+        return "Entered the email verification code from Gmail"
+    return ""
 
 
 def _review_from_fill(items: list[dict[str, Any]], url: str, shot: str) -> list[dict[str, Any]]:
@@ -103,6 +130,9 @@ async def run_form_apply_loop(
     apply_clicks = 0
     submitted = False
     stuck = 0
+    auth_tries = 0
+    verify_tried = False
+    email = str((ctx.profile.personal or {}).get("email") or "")
     prev_sig: tuple[str, ...] = ()
 
     for step_index in range(max_steps):
@@ -127,11 +157,46 @@ async def run_form_apply_loop(
             status = "already_applied"
             log("Already applied to this job", "warn")
             break
+        if state == PageState.limit_reached:
+            status, error = "limit_reached", f"{job.company or 'Site'} refused the application (application limit reached) — skipping this company for now"
+            step["screenshot"] = await engine.screenshot("limit")
+            log(error, "warn")
+            break
+        if submitted and info.captcha_widget:
+            shot = await engine.screenshot("captcha_after_submit")
+            step["screenshot"] = shot
+            status, error = "needs_review", "Captcha appeared after Submit — open the job link and finish it by hand"
+            review.append({"kind": "captcha", "label": error, "context": {"url": page.url, "screenshot": shot}})
+            log(error, "warn")
+            break
         if state == PageState.job_closed:
             status, error = "closed", "Job is closed or no longer available"
             step["screenshot"] = await engine.screenshot("closed")
             log(error, "warn")
             break
+        if state in (PageState.login, PageState.signup) and auth_tries < 2:
+            from jobpilot.engine.auth import pass_auth_wall
+
+            auth_tries += 1
+            msg = await pass_auth_wall(page, email, allow_create=not ctx.dry_run)
+            if msg:
+                step["outcome"] = "auth"
+                log(msg)
+                await engine.settle()
+                continue
+            if ctx.dry_run and info.password_fields >= 2:
+                status, error = "needs_review", "Dry run: this site needs an account — a LIVE run creates it with your email + COMMON_PASSWORD"
+                step["screenshot"] = await engine.screenshot("signup")
+                log(error, "warn")
+                break
+        if state == PageState.email_verify and not verify_tried:
+            verify_tried = True
+            msg = await _verify_by_email(page, ctx)
+            if msg:
+                step["outcome"] = "email_verified"
+                log(msg, "ok")
+                await engine.settle()
+                continue
         if state in (PageState.login, PageState.signup, PageState.email_verify, PageState.captcha):
             shot = await engine.screenshot(state.value)
             step["screenshot"] = shot
@@ -171,6 +236,11 @@ async def run_form_apply_loop(
             break
 
         # form_step / review: fill and move on
+        page_creates_account = info.password_fields >= 1
+        if page_creates_account:
+            from jobpilot.engine.auth import account_password
+
+            engine.account_password = account_password(page.url, email)
         fill = await engine.fill_page(job_ctx)
         answers.update(fill["answers"])
         shot = await engine.screenshot(f"step{step_index}")
@@ -208,9 +278,27 @@ async def run_form_apply_loop(
             log(error, "warn")
             break
 
+        if page_creates_account and ctx.dry_run:
+            # Continuing would register an account on the site with your email — a live-only action.
+            review.extend(page_review)
+            if blocking:
+                status, error = "needs_review", f"{len(blocking)} required question(s) need your answer (account-creation page)"
+            else:
+                status, error = "dry_run_filled", ""
+            log("Dry run: stopped before creating the site account" + (f"; {error}" if error else ""), "warn" if blocking else "ok")
+            break
+
         allow_submit = not ctx.dry_run and not blocking and not info.captcha_widget
-        nav = await engine.advance(allow_submit=allow_submit)
+        if page_creates_account and blocking:
+            nav = "blocked_final_submit"
+        else:
+            nav = await engine.advance(allow_submit=allow_submit)
         step["navigation"] = nav
+        if page_creates_account and nav in ("next", "submit"):
+            from jobpilot.engine.auth import mark_account
+
+            mark_account(page.url, email, "created", notes="created during an application")
+            log("Created a site account with your email + COMMON_PASSWORD")
 
         if nav == "next":
             log("Clicked Next / Continue")
@@ -245,6 +333,12 @@ async def run_form_apply_loop(
                 log(error, "warn")
             break
         # nav == "none"
+        if submitted:
+            # Confirmation pages can take a moment to render after the submit request.
+            await page.wait_for_timeout(4000)
+            again = await inspect_page(page)
+            if again.state in (PageState.success, PageState.limit_reached) or again.captcha_widget:
+                continue
         review.extend(page_review)
         status = "needs_review"
         error = "Could not find a Next or Submit button"

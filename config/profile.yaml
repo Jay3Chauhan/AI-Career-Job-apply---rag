@@ -47,6 +47,9 @@ education:
   field_of_study: "Computer Science and Engineering"
   university: "Gujarat Technological University"
   graduation_year: 2024
+  graduation_month:          # 1-12, month your degree finished (some portals ask "Month & Year of completion")
+  college_name: ""           # your affiliated college, if different from the university (GTU colleges)
+  city: ""                   # city where your college is
   gpa: 8.29
 
 work_authorization:
@@ -99,7 +102,10 @@ screening:
   background_check_ok: true            # willing to undergo a background check
   was_referred: false                  # "were you referred by an employee/leader?"
   government_official: false           # current/former government official (or relative of one)
+  # has_passport: true                 # uncomment with your real answer ("Do you hold an Indian passport?")
+  has_oci: false                       # Overseas Citizenship of India card (Indian citizens: false)
 
 files:
   resume_pdf: "data/resume.pdf"
   portfolio_pdf: "data/portfolio.pdf"
+  photo: "data/photo.jpg"   # passport-style photo; some portals (Deloitte, Indian MNCs) require one

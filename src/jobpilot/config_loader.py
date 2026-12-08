@@ -77,6 +77,9 @@ class AnswersConfig(BaseModel):
 
 class SearchConfig(BaseModel):
     keywords: list[str] = Field(default_factory=list)
+    board_queries: list[str] = Field(default_factory=list)
+    focus_keywords: list[str] = Field(default_factory=list)
+    focus_boost: float = 0.1
     locations: list[str] = Field(default_factory=list)
     experience_years: dict[str, int] = Field(default_factory=dict)
     exclude_companies: list[str] = Field(default_factory=list)

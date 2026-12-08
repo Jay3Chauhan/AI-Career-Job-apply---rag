@@ -25,7 +25,15 @@
 </div>
 
 {% if last_error and job.status in ('failed', 'needs_review') %}
-<div class="callout warn"><strong>Last attempt:</strong> {{ last_error }}</div>
+<div class="callout warn"><strong>Last attempt:</strong> {{ last_error }}
+  {% if 'account' in last_error|lower or 'log in' in last_error|lower or 'login' in last_error|lower or 'captcha' in last_error|lower %}
+  <form class="inline" style="margin:.5rem 0 0" hx-post="/controls/browser" hx-target="#toasts" hx-swap="afterbegin" hx-disabled-elt="find button">
+    <input type="hidden" name="url" value="{{ job.url }}">
+    <button class="btn"><span class="btn-label">🔑 Open in JobPilot browser to fix</span><span class="spinner htmx-indicator"></span></button>
+  </form>
+  <span class="muted">Sign up / log in (or solve the captcha) in the window, close it, then press Apply again.</span>
+  {% endif %}
+</div>
 {% endif %}
 {% if skip_reason and job.status == 'skipped' %}
 <div class="callout muted"><strong>Skipped because:</strong> {{ skip_reason }}</div>
@@ -80,6 +88,11 @@
     {% endif %}
   </section>
 </div>
+
+<section class="card">
+  <h2>Referral &amp; cold outreach</h2>
+  {% include "partials/outreach.html" %}
+</section>
 
 <section class="card">
   <h2>Activity for this job</h2>
