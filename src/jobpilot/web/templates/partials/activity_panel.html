@@ -1,0 +1,51 @@
+{% for t in running %}
+<div class="task-card running">
+  <div class="task-head">
+    <span class="spinner"></span>
+    <strong>{{ t.title }}</strong>
+    <span class="muted">· {{ duration(t.started_at) }}</span>
+    {% if t.cancel_requested %}
+      <span class="badge warn">stopping…</span>
+    {% else %}
+      <button class="btn-xs danger-ghost" hx-post="/controls/cancel/{{ t.id }}" hx-target="#toasts" hx-swap="afterbegin"
+              hx-confirm="Stop this task after the current step?">Stop</button>
+    {% endif %}
+  </div>
+  {% set pct = (100 * t.progress_current / t.progress_total) | round | int if t.progress_total else 0 %}
+  <div class="progress {% if not t.progress_total %}indeterminate{% endif %}"><span style="width: {{ pct }}%"></span></div>
+  <div class="muted small">{{ t.progress_label or 'Working…' }}{% if t.progress_total %} — {{ t.progress_current }} of {{ t.progress_total }}{% endif %}</div>
+</div>
+{% endfor %}
+
+{% if not compact and recent %}
+<div class="recent-tasks">
+  {% for t in recent %}
+  <a class="recent-task" href="/activity?task={{ t.id }}">
+    <span class="badge {{ tone(t.status) }}">{{ t.status }}</span>
+    <span class="rt-title">{{ t.title | truncate(60) }}</span>
+    {% if t.summary %}
+      {% set s = t.summary %}
+      <span class="muted small">
+        {% if s.get('processed') is not none %}{{ s.get('dry_run_filled', 0) + s.get('submitted', 0) }} filled · {{ s.get('needs_review', 0) }} review · {{ s.get('failed', 0) }} failed{% endif %}
+        {% if s.get('new') is not none %}{{ s.get('new') }} new jobs{% if s.get('match') %} · {{ s.get('match', {}).get('queued', 0) }} queued{% endif %}{% endif %}
+        {% if s.get('examined') is not none %}{{ s.get('queued', 0) }} queued of {{ s.get('examined') }}{% endif %}
+      </span>
+    {% endif %}
+    <span class="muted small rt-when">{{ ago(t.finished_at or t.started_at) }}</span>
+  </a>
+  {% if t.error %}<div class="task-error">{{ t.error | truncate(240) }}</div>{% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="log {% if compact %}compact{% endif %}">
+  {% for l in logs %}
+  <div class="log-line lvl-{{ l.level }}">
+    <span class="log-time">{{ fmt_dt(l.created_at, '%H:%M:%S') }}</span>
+    {% if l.job_id and not job_id %}<a class="log-job" href="/jobs/{{ l.job_id }}">#{{ l.job_id }}</a>{% endif %}
+    <span class="log-msg">{{ l.message }}</span>
+  </div>
+  {% else %}
+  <div class="empty small">Nothing yet. Start a discovery or an apply run and progress appears here live.</div>
+  {% endfor %}
+</div>

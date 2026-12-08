@@ -1,0 +1,1 @@
+"""JobPilot admin dashboard (FastAPI + Jinja2 + HTMX)."""

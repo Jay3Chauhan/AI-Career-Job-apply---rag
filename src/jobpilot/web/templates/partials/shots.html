@@ -1,0 +1,10 @@
+<div class="shots">
+  {% for s in shots %}
+  <a class="shot" href="{{ s.url }}" target="_blank" title="{{ s.name }}">
+    <img src="{{ s.url }}" alt="{{ s.name }}" loading="lazy" />
+    <span class="shot-name">{{ s.name }}</span>
+  </a>
+  {% else %}
+  <div class="empty">No screenshots yet — run an apply.</div>
+  {% endfor %}
+</div>

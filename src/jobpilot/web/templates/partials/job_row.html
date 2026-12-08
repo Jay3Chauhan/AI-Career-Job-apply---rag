@@ -1,0 +1,39 @@
+<tr id="job-row-{{ job.id }}" class="job-row">
+  <td class="w-check"><input type="checkbox" name="ids" value="{{ job.id }}" form="bulk-form" /></td>
+  <td>
+    <a href="/jobs/{{ job.id }}" class="job-title">{{ (job.title or '(untitled)') | truncate(70) }}</a>
+    <div class="muted small">
+      {{ job.company | truncate(32) }} · <span class="src">{{ job.source }}</span>
+      · <a href="{{ job.url }}" target="_blank" rel="noopener" class="ext">open ↗</a>
+    </div>
+    {% if job.status in ('failed', 'skipped') and job.raw and (job.raw.get('last_error') or job.raw.get('skip_reason')) %}
+      <div class="row-note">{{ (job.raw.get('last_error') or job.raw.get('skip_reason')) | truncate(110) }}</div>
+    {% endif %}
+  </td>
+  <td class="small">{{ job.location | truncate(28) or '—' }}</td>
+  <td class="num-col">
+    {% set sc = job.match_score or 0 %}
+    <div class="score {% if sc >= 0.75 %}hi{% elif sc >= 0.55 %}mid{% else %}lo{% endif %}">{{ '%.2f' | format(sc) }}</div>
+  </td>
+  <td>
+    <span class="badge {{ tone(job.status) }}">{% if job.status == 'applying' %}<span class="spinner xs"></span>{% endif %}{{ status_label(job.status) }}</span>
+    {% if open_reviews and open_reviews.get(job.id) %}<a href="/review" class="badge warn" title="open questions">{{ open_reviews.get(job.id) }} ?</a>{% endif %}
+  </td>
+  <td class="muted small nowrap">{{ ago(job.updated_at) }}</td>
+  <td class="w-actions">
+    <div class="row-actions">
+      {% if job.status != 'applying' %}
+      <button type="button" class="btn-xs primary" title="{{ 'Dry-run' if dry_run else 'LIVE apply' }} this job now"
+              hx-post="/controls/apply-job/{{ job.id }}" hx-target="#toasts" hx-swap="afterbegin" hx-disabled-elt="this">▶</button>
+      {% endif %}
+      {% if job.status not in ('queued', 'applying', 'applied') %}
+      <button type="button" class="btn-xs" title="Put back in the apply queue"
+              hx-post="/jobs/{{ job.id }}/status" hx-vals='{"status": "queued"}' hx-target="#job-row-{{ job.id }}" hx-swap="outerHTML">Queue</button>
+      {% endif %}
+      {% if job.status not in ('skipped', 'applied', 'applying') %}
+      <button type="button" class="btn-xs ghost" title="Don't apply to this job"
+              hx-post="/jobs/{{ job.id }}/status" hx-vals='{"status": "skipped"}' hx-target="#job-row-{{ job.id }}" hx-swap="outerHTML">Skip</button>
+      {% endif %}
+    </div>
+  </td>
+</tr>

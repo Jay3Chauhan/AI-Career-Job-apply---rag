@@ -1,0 +1,11 @@
+<div class="checks">
+  {% for c in checks %}
+  <div class="check {{ c.level }}">
+    <span class="check-dot"></span>
+    <div>
+      <div><strong>{{ c.name }}</strong> <span class="muted">{{ c.detail }}</span></div>
+      {% if c.fix %}<div class="small fix">→ {{ c.fix }}</div>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>

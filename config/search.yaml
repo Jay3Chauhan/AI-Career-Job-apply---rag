@@ -1,0 +1,92 @@
+# Job discovery and apply pacing
+
+# Target roles (also used to rank titles). preferred_roles in profile.yaml are added automatically.
+keywords:
+  - "Software Engineer"
+  - "Backend Engineer"
+  - "Python Developer"
+  - "AI Engineer"
+  - "Generative AI Engineer"
+  - "Machine Learning Engineer"
+  - "Full Stack Engineer"
+
+locations:
+  - "Bengaluru"
+  - "Bangalore"
+  - "Remote"
+  - "Hyderabad"
+  - "Pune"
+  - "Mumbai"
+
+experience_years:
+  min: 0
+  max: 8
+
+exclude_companies:
+  - "Example Corp To Skip"
+
+exclude_keywords:
+  - "unpaid"
+  - "internship only"
+  - "commission only"
+
+# Final score = 45% title fit + 20% location fit + 35% resume similarity (0..1).
+match_threshold: 0.55
+borderline_band: 0.10
+
+portals:
+  linkedin:
+    enabled: true
+    # Search LinkedIn during discovery (needs a one-time login: `jobpilot browser https://www.linkedin.com/login`)
+    discover: false
+    daily_cap: 20
+    easy_apply_only: false
+  naukri:
+    enabled: true   # apply to Naukri URLs you add; Naukri search needs a captcha so it is not auto-discovered
+    daily_cap: 40
+  instahyre:
+    enabled: true
+    daily_cap: 25
+  wellfound:
+    enabled: true
+    daily_cap: 15
+  cutshort:
+    enabled: true
+    daily_cap: 15
+  foundit:
+    enabled: false
+    daily_cap: 20
+  greenhouse:
+    enabled: true
+    daily_cap: 30
+  lever:
+    enabled: true
+    daily_cap: 30
+  ashby:
+    enabled: true
+    daily_cap: 30
+  manual:
+    enabled: true
+    daily_cap: 50
+
+ats_discovery:
+  greenhouse: true
+  lever: true
+  ashby: true
+
+working_hours:
+  timezone: "Asia/Kolkata"
+  start: "09:00"
+  end: "22:00"
+  days: [mon, tue, wed, thu, fri, sat]
+
+pacing:
+  # pause between live applications (dry runs use 2s)
+  min_delay_seconds: 8
+  max_delay_seconds: 25
+  max_parallel_workers: 1
+  validation_retries: 3
+
+cover_letter:
+  enabled: true
+  max_words: 180

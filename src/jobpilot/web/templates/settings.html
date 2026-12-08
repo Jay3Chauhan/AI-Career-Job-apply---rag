@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Settings · JobPilot{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Settings</h1>
+    <p class="sub">Most settings live in <code>.env</code> and <code>config/*.yaml</code>; edit them and restart the dashboard.</p>
+  </div>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Mode</h2>
+    <div class="mode-box {{ 'safe' if dry_run else 'live' }}">
+      {% if dry_run %}
+        <strong>Dry run is ON.</strong> JobPilot fills every form and stops before the final Submit. Fully filled jobs become <em>ready to submit</em>.
+      {% else %}
+        <strong>LIVE mode.</strong> Applications are really submitted. Jobs already verified in dry run (“ready”) go first.
+      {% endif %}
+    </div>
+    <form hx-post="/controls/dry-run" hx-target="#toasts" hx-swap="afterbegin"
+          {% if dry_run %}hx-confirm="Switch to LIVE mode? Applications will really be submitted."{% endif %}>
+      <input type="hidden" name="enabled" value="{{ 'false' if dry_run else 'true' }}" />
+      <button class="btn {{ 'btn-live' if dry_run else '' }}">{{ 'Switch to LIVE' if dry_run else 'Back to dry run' }}</button>
+    </form>
+    <p class="muted small">This switch lasts until the dashboard restarts. To make it permanent set <code>DRY_RUN=false</code> in <code>.env</code>.</p>
+
+    <h2>Runtime</h2>
+    <table class="data kv">
+      <tr><td>Browser</td><td>{{ 'hidden (HEADLESS=true)' if headless else 'visible window (HEADLESS=false)' }}</td></tr>
+      <tr><td>Match threshold</td><td>{{ match_threshold }} <span class="muted small">(config/search.yaml)</span></td></tr>
+      <tr><td>LLM confidence threshold</td><td>{{ llm_threshold }} <span class="muted small">(below → review)</span></td></tr>
+      <tr><td>Search keywords</td><td class="small">{{ keywords | join(', ') }}</td></tr>
+    </table>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Setup check</h2>
+      <button class="btn-xs" hx-get="/controls/health?test_llm=1" hx-target="#health" hx-indicator="#health-spin">Test LLM</button>
+    </div>
+    <div id="health" hx-get="/controls/health" hx-trigger="load" hx-indicator="#health-spin">
+      <div class="empty small"><span class="spinner"></span> Checking…</div>
+    </div>
+    <span id="health-spin" class="htmx-indicator small muted"><span class="spinner"></span> running checks…</span>
+
+    <h2>LLM providers</h2>
+    <table class="data kv">
+      <thead><tr><th>Provider</th><th>Key</th><th>Calls today</th></tr></thead>
+      <tbody>
+      {% for p, has in keys.items() %}
+        <tr><td>{{ p }}</td><td>{% if has %}<span class="badge ok">set</span>{% else %}<span class="badge muted">not set</span>{% endif %}</td>
+          <td>{{ quota.get(p, 0) }}{% if provider_limits.get(p) %} / {{ provider_limits.get(p) }}{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted small">Order: Groq → Gemini → OpenRouter → local Ollama. A free <code>GOOGLE_API_KEY</code> (Gemini) is a good backup when Groq’s daily limit runs out.</p>
+  </section>
+</div>
+{% endblock %}

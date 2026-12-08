@@ -1,0 +1,431 @@
+from __future__ import annotations
+
+import logging
+import re
+from pathlib import Path
+
+from patchright.async_api import Frame, FrameLocator, Locator, Page
+from rapidfuzz import fuzz
+
+from jobpilot.browser.dom_extract import (
+    CLICKABLE_SELECTOR,
+    CLICKABLE_SELECTOR_WITH_LINKS,
+    FormField,
+    list_clickables,
+)
+
+logger = logging.getLogger(__name__)
+
+_YES_VALUES = frozenset({"yes", "true", "1", "y", "on", "checked", "agree", "i agree"})
+_NO_VALUES = frozenset({"no", "false", "0", "n", "off", "unchecked"})
+
+# Buttons that must never be clicked by navigation logic.
+EXCLUDE_BUTTON_RE = re.compile(
+    r"google|linkedin|facebook|apple|github|microsoft|indeed|seek|glassdoor|dropbox|drive|"
+    r"sign ?in|log ?in|sign ?up|register|create account|cookie|preferences|"
+    r"\bback\b|previous|cancel|withdraw|draft|upload|attach|\badd\b|remove|delete|search|filter|"
+    r"share|print|enter manually|autofill|use my last|reject|decline",
+    re.I,
+)
+NEXT_BUTTON_RE = re.compile(
+    r"^(next|next step|next page|continue|save (and|&) continue|save (and|&) next|proceed|"
+    r"continue to (next step|review|application)|review( application)?|go to review)\W*$",
+    re.I,
+)
+FINAL_SUBMIT_RE = re.compile(
+    r"^(submit|submit application|submit my application|submit your application|"
+    r"apply|apply now|send|send application|finish|complete|complete application|"
+    r"submit (and|&) finish|submit & apply)\W*$",
+    re.I,
+)
+_COOKIE_RE = re.compile(
+    r"^(accept( all)?( cookies)?|allow all( cookies)?|i accept|agree|i agree|got it|ok|okay|accept & close)$",
+    re.I,
+)
+
+
+def _scope(page: Page, frame_selector: str) -> Page | FrameLocator:
+    return page.frame_locator(frame_selector) if frame_selector else page
+
+
+def _field_locator(page: Page, field: FormField) -> Locator:
+    return _scope(page, field.frame_selector).locator(field.selector)
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip().lower())
+
+
+def choose_option(value: str, options: list[str]) -> str | None:
+    """Map a free-text answer onto one of the visible options (or None)."""
+    if not options:
+        return None
+    val = _norm(value)
+    if not val:
+        return None
+    normed = [_norm(o) for o in options]
+    for opt, n in zip(options, normed, strict=True):
+        if n == val:
+            return opt
+    if val in _YES_VALUES or val in _NO_VALUES:
+        want_yes = val in _YES_VALUES
+        for opt, n in zip(options, normed, strict=True):
+            first = re.split(r"[\s,.;:–-]+", n, maxsplit=1)[0]
+            if (want_yes and first == "yes") or (not want_yes and first == "no"):
+                return opt
+        for opt, n in zip(options, normed, strict=True):
+            if want_yes and re.match(r"^(i am|i do|i have|i will|i can|i agree|i acknowledge|true)\b", n) and " not" not in n:
+                return opt
+            if not want_yes and (re.search(r"\b(not|don't|do not|won't|cannot)\b", n)):
+                return opt
+        return None
+    for opt, n in zip(options, normed, strict=True):
+        if n.startswith(val) or (len(n) >= 2 and val.startswith(n)):
+            return opt
+    # Whole-word containment ("india" in "india (+91)", but not in "british indian ocean").
+    word_re = re.compile(rf"(?<![a-z0-9]){re.escape(val)}(?![a-z0-9])")
+    contained = [(len(n), opt) for opt, n in zip(options, normed, strict=True) if word_re.search(n)]
+    if contained:
+        return min(contained)[1]
+    # Fuzzy last: token_sort handles reordering; plain ratio handles typos. WRatio/token_set
+    # score subsets as perfect matches ("university 0" vs "gujarat technological university").
+    best: tuple[float, int] | None = None
+    for i, n in enumerate(normed):
+        score = max(fuzz.token_sort_ratio(val, n), fuzz.ratio(val, n))
+        if best is None or score > best[0]:
+            best = (score, i)
+    if best and best[0] >= 86:
+        return options[best[1]]
+    return None
+
+
+async def upload_file(page: Page, selector: str, path: str | Path, *, frame_selector: str = "") -> bool:
+    file_path = Path(path)
+    if not file_path.is_file():
+        logger.warning("Upload skipped; file missing: %s", file_path)
+        return False
+    loc = _scope(page, frame_selector).locator(selector).first
+    await loc.set_input_files(str(file_path.resolve()), timeout=15_000)
+    return True
+
+
+async def _option_labels(loc: Locator) -> list[str]:
+    """Visible label text for every radio/checkbox matched by a group locator."""
+    return await loc.evaluate_all(
+        """els => els.map(r => {
+            const clean = t => (t || '').replace(/\\s+/g, ' ').trim();
+            if (r.id) { const l = document.querySelector(`label[for="${CSS.escape(r.id)}"]`); if (l && clean(l.innerText)) return clean(l.innerText); }
+            const w = r.closest('label'); if (w && clean(w.innerText)) return clean(w.innerText);
+            if (r.getAttribute('aria-label')) return clean(r.getAttribute('aria-label'));
+            const s = r.nextElementSibling; if (s && clean(s.innerText)) return clean(s.innerText);
+            return clean(r.value);
+        })"""
+    )
+
+
+async def _check(loc: Locator) -> None:
+    try:
+        await loc.check(timeout=4000)
+    except Exception:
+        # Styled inputs are often covered by their label.
+        await loc.check(timeout=4000, force=True)
+
+
+async def fill_combobox(page: Page, field: FormField, value: str) -> bool:
+    scope = _scope(page, field.frame_selector)
+    loc = scope.locator(field.selector).first
+    await loc.click(timeout=5000)
+    try:
+        await loc.fill("")
+    except Exception:
+        pass
+    typed = value[:60]
+    await loc.press_sequentially(typed, delay=35)
+    options = scope.locator('[role="option"]:visible, [class*="select__option"]:visible')
+    texts: list[str] = []
+    for _ in range(16):
+        await page.wait_for_timeout(250)
+        try:
+            texts = [t.strip() for t in await options.all_inner_texts() if t.strip()]
+        except Exception:
+            texts = []
+        if texts and not all(re.search(r"no (results|options)|loading|searching", t, re.I) for t in texts):
+            break
+    texts = [t for t in texts if not re.search(r"^(no (results|options)|loading|searching)", t, re.I)]
+    if not texts:
+        await page.keyboard.press("Escape")
+        return False
+    best = choose_option(value, texts) or (texts[0] if len(texts) == 1 else None)
+    if best is None:
+        await page.keyboard.press("Escape")
+        return False
+    await options.nth(texts.index(best)).click(timeout=4000)
+    return True
+
+
+_OTHER_FALLBACK_RE = re.compile(r"school|university|college|institution|degree|discipline|major|field of study", re.I)
+_OTHER_OPTION_RE = re.compile(r"^(\d+\s*-\s*)?other\b", re.I)
+
+
+async def _combobox_other(page: Page, field: FormField) -> bool:
+    """Searchable school/degree lists rarely contain every Indian institution; pick their 'Other'."""
+    scope = _scope(page, field.frame_selector)
+    loc = scope.locator(field.selector).first
+    try:
+        await loc.click(timeout=4000)
+        await loc.fill("")
+        await loc.press_sequentially("Other", delay=35)
+        options = scope.locator('[role="option"]:visible, [class*="select__option"]:visible')
+        for _ in range(10):
+            await page.wait_for_timeout(250)
+            texts = [t.strip() for t in await options.all_inner_texts() if t.strip()]
+            pick = next((t for t in texts if _OTHER_OPTION_RE.search(t)), None)
+            if pick:
+                await options.nth(texts.index(pick)).click(timeout=4000)
+                return True
+        await page.keyboard.press("Escape")
+    except Exception:
+        pass
+    return False
+
+
+_TYPEAHEAD_LABEL_RE = re.compile(r"\b(location|city|where are you (based|located)|current location)\b", re.I)
+_SUGGESTION_SELECTOR = (
+    '.dropdown-results > *:visible, [role="option"]:visible, .pac-item:visible, '
+    '[class*="suggestion"] li:visible, [class*="autocomplete"] li:visible'
+)
+
+
+def _is_typeahead(field: FormField) -> bool:
+    if field.field_type not in ("text", "input", "search", ""):
+        return False
+    sel = (field.selector or "").lower()
+    return "location" in sel or bool(_TYPEAHEAD_LABEL_RE.search(field.label or ""))
+
+
+async def fill_typeahead(page: Page, field: FormField, value: str) -> bool:
+    """Text input with a suggestion dropdown (Lever location, Google Places): type the city, pick a match."""
+    scope = _scope(page, field.frame_selector)
+    el = scope.locator(field.selector).first
+    city = value.split(",")[0].strip() or value
+    await el.click(timeout=4000)
+    await el.fill("")
+    await el.press_sequentially(city[:40], delay=60)
+    suggestions = scope.locator(_SUGGESTION_SELECTOR)
+    texts: list[str] = []
+    for _ in range(12):
+        await page.wait_for_timeout(250)
+        try:
+            texts = [t.strip() for t in await suggestions.all_inner_texts() if t.strip()]
+        except Exception:
+            texts = []
+        if texts:
+            break
+    if texts:
+        best = choose_option(value, texts) or next((t for t in texts if city.lower() in t.lower()), None)
+        if best:
+            await suggestions.nth(texts.index(best)).click(timeout=4000)
+            return True
+    # Plain text field (no suggestions): keep the full answer.
+    await el.fill(value)
+    return True
+
+
+async def probe_combobox_options(page: Page, field: FormField, limit: int = 400) -> list[str]:
+    """Open a react-select style dropdown and read its options without choosing one."""
+    scope = _scope(page, field.frame_selector)
+    loc = scope.locator(field.selector).first
+    try:
+        await loc.click(timeout=3000)
+        options = scope.locator('[role="option"]:visible, [class*="select__option"]:visible')
+        texts: list[str] = []
+        for _ in range(6):
+            await page.wait_for_timeout(150)
+            texts = [t.strip() for t in await options.all_inner_texts() if t.strip()]
+            if texts:
+                break
+        await page.keyboard.press("Escape")
+        return texts[:limit]
+    except Exception:
+        try:
+            await page.keyboard.press("Escape")
+        except Exception:
+            pass
+        return []
+
+
+async def fill_field(page: Page, field: FormField, value: str) -> bool:
+    """Fill a single form control. Returns True on success."""
+    if not field.selector:
+        return False
+    val = (value or "").strip()
+    ftype = (field.field_type or "text").lower()
+    scope = _scope(page, field.frame_selector)
+    loc = scope.locator(field.selector)
+    try:
+        if not await loc.count():
+            return False
+        if ftype == "file":
+            return await upload_file(page, field.selector, val, frame_selector=field.frame_selector)
+
+        if ftype == "select":
+            picked = choose_option(val, field.options) or val
+            el = loc.first
+            for kwargs in ({"label": picked}, {"value": picked}):
+                try:
+                    await el.select_option(**kwargs, timeout=4000)
+                    return True
+                except Exception:
+                    continue
+            return False
+
+        if ftype in ("radio", "checkbox_group"):
+            labels = await _option_labels(loc)
+            wanted = [val] if ftype == "radio" else [v.strip() for v in re.split(r"[,;\n]", val) if v.strip()]
+            done = False
+            for want in wanted:
+                pick = choose_option(want, labels)
+                if pick is None:
+                    continue
+                await _check(loc.nth(labels.index(pick)))
+                done = True
+            return done
+
+        if ftype == "checkbox":
+            want_on = _norm(val) in _YES_VALUES or (bool(val) and _norm(val) not in _NO_VALUES)
+            el = loc.first
+            if want_on:
+                await _check(el)
+            elif await el.is_checked():
+                await el.uncheck(timeout=4000, force=True)
+            return True
+
+        if ftype == "combobox":
+            if await fill_combobox(page, field, val):
+                return True
+            if _OTHER_FALLBACK_RE.search(field.label or "") and not _OTHER_OPTION_RE.search(val):
+                return await _combobox_other(page, field)
+            return False
+
+        if _is_typeahead(field):
+            ok = await fill_typeahead(page, field, val)
+            try:
+                await loc.first.dispatch_event("blur")
+            except Exception:
+                pass
+            return ok
+
+        el = loc.first
+        if ftype == "date" and re.match(r"^\d{4}-\d{2}-\d{2}$", val) is None:
+            return False
+        try:
+            await el.fill(val, timeout=5000)
+        except Exception:
+            await el.click(timeout=4000, force=True)
+            await page.keyboard.press("Control+A")
+            await page.keyboard.type(val, delay=10)
+        try:
+            await el.dispatch_event("change")
+            await el.dispatch_event("blur")
+        except Exception:
+            pass
+        return True
+    except Exception as exc:
+        logger.debug("fill_field failed %s: %s", field.selector, exc)
+        return False
+
+
+async def _click_nth(frame: Frame, index: int, *, include_links: bool) -> bool:
+    sel = CLICKABLE_SELECTOR_WITH_LINKS if include_links else CLICKABLE_SELECTOR
+    loc = frame.locator(sel).nth(index)
+    try:
+        await loc.scroll_into_view_if_needed(timeout=3000)
+    except Exception:
+        pass
+    try:
+        await loc.click(timeout=6000)
+    except Exception:
+        await loc.click(timeout=6000, force=True)
+    return True
+
+
+async def dismiss_cookie_banner(page: Page) -> bool:
+    for sel in ("#onetrust-accept-btn-handler", "button#accept-recommended-btn-handler", "[data-testid='cookie-accept']"):
+        try:
+            loc = page.locator(sel).first
+            if await loc.count() and await loc.is_visible():
+                await loc.click(timeout=2000)
+                return True
+        except Exception:
+            continue
+    for item in await list_clickables(page.main_frame):
+        if _COOKIE_RE.match(item["text"]) and not item.get("in_form"):
+            try:
+                await _click_nth(page.main_frame, int(item["index"]), include_links=False)
+                return True
+            except Exception:
+                continue
+    return False
+
+
+async def click_apply_cta(page: Page) -> str:
+    """Click the job page's Apply button. Returns '', 'clicked', or 'navigated'.
+
+    Links are followed with goto() so target=_blank does not open a stray tab.
+    """
+    from jobpilot.engine.page_state import APPLY_CTA_RE
+
+    frames = [page.main_frame, *[f for f in page.frames if f.parent_frame == page.main_frame]]
+    for frame in frames:
+        items = await list_clickables(frame, include_links=True)
+        candidates = [
+            i for i in items
+            if APPLY_CTA_RE.match(i["text"]) and not i["disabled"] and not EXCLUDE_BUTTON_RE.search(i["text"])
+        ]
+        # Prefer CTAs outside the header/footer chrome.
+        candidates.sort(key=lambda i: (i.get("in_chrome", False), i["tag"] == "a"))
+        for item in candidates:
+            href = str(item.get("href") or "")
+            try:
+                if item["tag"] == "a" and href.startswith("http") and "#" not in href.split("/")[-1]:
+                    await page.goto(href, wait_until="domcontentloaded", timeout=60_000)
+                    return "navigated"
+                await _click_nth(frame, int(item["index"]), include_links=True)
+                return "clicked"
+            except Exception as exc:
+                logger.debug("apply CTA click failed: %s", exc)
+                continue
+    return ""
+
+
+async def find_navigation(page: Page) -> tuple[list[tuple[Frame, dict]], list[tuple[Frame, dict]]]:
+    """Return (next_buttons, submit_buttons) across the page and child frames."""
+    nexts: list[tuple[Frame, dict]] = []
+    submits: list[tuple[Frame, dict]] = []
+    frames = [page.main_frame, *[f for f in page.frames if f.parent_frame == page.main_frame]]
+    for frame in frames:
+        for item in await list_clickables(frame):
+            text = item["text"]
+            if item["disabled"] or item.get("in_chrome") or EXCLUDE_BUTTON_RE.search(text):
+                continue
+            if NEXT_BUTTON_RE.match(text):
+                nexts.append((frame, item))
+            elif FINAL_SUBMIT_RE.match(text) or (item["type"] == "submit" and item.get("in_form") and len(text) < 40):
+                submits.append((frame, item))
+    return nexts, submits
+
+
+async def click_found(frame: Frame, item: dict) -> bool:
+    return await _click_nth(frame, int(item["index"]), include_links=False)
+
+
+async def click_button_by_text(page: Page, texts: list[str]) -> bool:
+    """Click a visible button whose text exactly matches one of ``texts`` (case-insensitive)."""
+    wanted = {_norm(t) for t in texts if t.strip()}
+    for item in await list_clickables(page.main_frame):
+        if _norm(item["text"]) in wanted and not item["disabled"] and not EXCLUDE_BUTTON_RE.search(item["text"]):
+            try:
+                return await _click_nth(page.main_frame, int(item["index"]), include_links=False)
+            except Exception:
+                continue
+    return False

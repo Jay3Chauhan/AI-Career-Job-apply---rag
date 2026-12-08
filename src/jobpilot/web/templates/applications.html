@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Applications · JobPilot{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Applications</h1>
+    <p class="sub">Every apply attempt with what was filled, screenshots and why it stopped.</p>
+  </div>
+</div>
+
+<nav class="tabs">
+  <a href="/applications" class="tab {% if not filter_status %}active{% endif %}">All <span class="tab-count">{{ counts.values() | sum }}</span></a>
+  {% for st in ['dry_run_filled', 'submitted', 'needs_review', 'failed', 'skipped'] %}
+  <a href="/applications?status={{ st }}" class="tab {% if filter_status == st %}active{% endif %}">{{ status_label(st) }} <span class="tab-count">{{ counts.get(st, 0) }}</span></a>
+  {% endfor %}
+</nav>
+
+<div class="card flush">
+  <table class="data">
+    <thead><tr><th>#</th><th>Job</th><th>Result</th><th>Fields</th><th>Why / error</th><th class="nowrap">When</th></tr></thead>
+    <tbody>
+    {% for a in applications %}
+      {% set j = job_map.get(a.job_id) %}
+      {% set filled = a.answers | length if a.answers else 0 %}
+      <tr>
+        <td><a href="/applications/{{ a.id }}">#{{ a.id }}</a></td>
+        <td>{% if j %}<a href="/jobs/{{ j.id }}">{{ j.title | truncate(50) }}</a><div class="muted small">{{ j.company }}</div>{% else %}<span class="muted">job #{{ a.job_id }}</span>{% endif %}</td>
+        <td><span class="badge {{ tone(a.status) }}">{{ status_label(a.status) }}</span>{% if a.dry_run %}<div class="muted small">dry run</div>{% endif %}</td>
+        <td class="small">{{ filled }}</td>
+        <td class="small muted">{{ a.error | truncate(90) }}</td>
+        <td class="muted small nowrap">{{ ago(a.created_at) }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="empty">No attempts yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if pages > 1 %}
+<div class="pager">
+  {% if page > 1 %}<a class="btn-xs" href="?status={{ filter_status }}&page={{ page - 1 }}">← Prev</a>{% endif %}
+  <span class="muted small">Page {{ page }} of {{ pages }} · {{ total }}</span>
+  {% if page < pages %}<a class="btn-xs" href="?status={{ filter_status }}&page={{ page + 1 }}">Next →</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

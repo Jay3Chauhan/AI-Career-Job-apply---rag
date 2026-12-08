@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Activity · JobPilot{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Activity</h1>
+    <p class="sub">Everything JobPilot does — from the dashboard, the CLI and the scheduler — in one live log.</p>
+  </div>
+</div>
+
+<div class="grid-2 wide-left">
+  <section class="card">
+    <div class="card-head">
+      <h2>{% if filter_task %}Log of task #{{ filter_task }}{% else %}Live log{% endif %}</h2>
+      {% if filter_task %}<a href="/activity" class="small">show all</a>{% endif %}
+    </div>
+    {% if filter_task %}
+      {% include "partials/activity_panel.html" %}
+    {% else %}
+    <div hx-get="/activity/panel?limit=200" hx-trigger="load, every 2s, jp:refresh from:body" hx-swap="innerHTML">
+      {% include "partials/activity_panel.html" %}
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Task history</h2>
+    <table class="data">
+      <tbody>
+      {% for t in tasks %}
+        <tr class="{% if filter_task == t.id %}sel{% endif %}">
+          <td><a href="/activity?task={{ t.id }}">{{ t.title | truncate(44) }}</a>
+            <div class="muted small">{{ fmt_dt(t.started_at, '%d %b %H:%M') }} · {{ duration(t.started_at, t.finished_at) }}</div>
+            {% if t.error %}<div class="row-note">{{ t.error | truncate(120) }}</div>{% endif %}</td>
+          <td><span class="badge {{ tone(t.status) }}">{{ t.status }}</span></td>
+        </tr>
+      {% else %}
+        <tr><td class="empty">No tasks yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% endblock %}

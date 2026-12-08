@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}Overview · JobPilot{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Overview</h1>
+    <p class="sub">Discover jobs → dry-run fill → answer review questions → submit live.</p>
+  </div>
+</div>
+
+<div class="stats">
+  <a class="stat" href="/jobs?status=queued">
+    <div class="stat-label">Queued</div>
+    <div class="stat-value">{{ by_status.get('queued', 0) }}</div>
+    <div class="stat-hint">waiting to be applied</div>
+  </a>
+  <a class="stat ok" href="/jobs?status=ready">
+    <div class="stat-label">Ready to submit</div>
+    <div class="stat-value">{{ by_status.get('ready', 0) }}</div>
+    <div class="stat-hint">fully filled in dry run</div>
+  </a>
+  <a class="stat warn" href="/review">
+    <div class="stat-label">Need your answer</div>
+    <div class="stat-value">{{ open_reviews }}</div>
+    <div class="stat-hint">{{ by_status.get('needs_review', 0) }} job(s) waiting</div>
+  </a>
+  <a class="stat ok" href="/jobs?status=applied">
+    <div class="stat-label">Applied</div>
+    <div class="stat-value">{{ by_status.get('applied', 0) }}</div>
+    <div class="stat-hint">submitted live</div>
+  </a>
+  <a class="stat" href="/applications">
+    <div class="stat-label">Fill success (7d)</div>
+    <div class="stat-value">{% if success_rate is not none %}{{ success_rate }}%{% else %}—{% endif %}</div>
+    <div class="stat-hint">{{ good }} of {{ attempts }} attempts fully filled</div>
+  </a>
+  <a class="stat" href="/jobs">
+    <div class="stat-label">All jobs</div>
+    <div class="stat-value">{{ total_jobs }}</div>
+    <div class="stat-hint">{{ llm_calls }} LLM calls today</div>
+  </a>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Quick actions</h2>
+    <div class="actions">
+      <form hx-post="/controls/discover" hx-target="#toasts" hx-swap="afterbegin" hx-disabled-elt="find button">
+        <button type="submit" class="btn">
+          <span class="btn-label">⟳ Discover new jobs</span><span class="spinner htmx-indicator"></span>
+        </button>
+        <div class="hint">Fetches company boards (Greenhouse / Lever / Ashby), filters India + remote, scores vs your resume.</div>
+      </form>
+
+      <form class="row" hx-post="/controls/apply" hx-target="#toasts" hx-swap="afterbegin" hx-disabled-elt="find button">
+        <button type="submit" class="btn {% if not dry_run %}btn-live{% endif %}">
+          <span class="btn-label">▶ {{ 'Dry-run apply' if dry_run else 'Apply LIVE' }}</span><span class="spinner htmx-indicator"></span>
+        </button>
+        <label class="inline-label">to next
+          <input type="number" name="limit" value="5" min="1" max="50" class="num" /> jobs
+        </label>
+      </form>
+      <div class="hint">{% if dry_run %}Dry run fills every form and stops before Submit; fully filled jobs become “ready”.{% else %}<strong class="live-text">LIVE:</strong> “ready” jobs are submitted first, then queued ones.{% endif %}</div>
+
+      <form class="add-url" hx-post="/jobs/add" hx-target="#toasts" hx-swap="afterbegin" hx-disabled-elt="find button"
+            hx-on::after-request="if(event.detail.successful) this.reset()">
+        <textarea name="urls" rows="2" placeholder="Paste job links (one per line): Greenhouse, Lever, Ashby, Workday, LinkedIn, Naukri, company career pages…"></textarea>
+        <div class="row">
+          <button type="submit" name="then" value="queue" class="btn secondary"><span class="btn-label">+ Add to queue</span><span class="spinner htmx-indicator"></span></button>
+          <button type="submit" name="then" value="apply" class="btn"><span class="btn-label">+ Add &amp; apply now</span><span class="spinner htmx-indicator"></span></button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Live activity</h2>
+      <a href="/activity" class="small">full log →</a>
+    </div>
+    <div hx-get="/activity/panel?limit=14" hx-trigger="load, every 2s, jp:refresh from:body" hx-swap="innerHTML">
+      <div class="empty small"><span class="spinner"></span> Loading…</div>
+    </div>
+  </section>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head">
+      <h2>Latest attempts</h2>
+      <a href="/applications" class="small">all →</a>
+    </div>
+    <table class="data">
+      <tbody>
+      {% for a in latest %}
+        {% set j = job_map.get(a.job_id) %}
+        <tr>
+          <td><a href="/applications/{{ a.id }}">{{ (j.title if j else 'Job #' ~ a.job_id) | truncate(46) }}</a>
+            <div class="muted small">{{ j.company if j else '' }}</div></td>
+          <td><span class="badge {{ tone(a.status) }}">{{ status_label(a.status) }}</span></td>
+          <td class="muted small nowrap">{{ ago(a.created_at) }}</td>
+        </tr>
+      {% else %}
+        <tr><td class="empty">No attempts yet. Click “Dry-run apply”.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Setup check</h2>
+      <button class="btn-xs" hx-get="/controls/health?test_llm=1" hx-target="#health" hx-indicator="#health-spin">Test LLM</button>
+    </div>
+    <div id="health" hx-get="/controls/health" hx-trigger="load" hx-indicator="#health-spin">
+      <div class="empty small"><span class="spinner"></span> Checking…</div>
+    </div>
+    <span id="health-spin" class="htmx-indicator small muted"><span class="spinner"></span> running checks…</span>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Accounts · JobPilot{% endblock %}
+{% block content %}
+<h1>Portal accounts</h1>
+<div class="card" style="padding:0;overflow:auto">
+  <table class="data">
+    <thead>
+      <tr><th>Site</th><th>Email</th><th>Variant</th><th>Status</th><th>Last used</th><th>Notes</th></tr>
+    </thead>
+    <tbody>
+    {% for a in accounts %}
+      <tr>
+        <td>{{ a.site }}</td>
+        <td>{{ a.email }}</td>
+        <td>{{ a.password_variant }}</td>
+        <td><span class="badge {% if a.status == 'active' %}ok{% elif a.status == 'locked' %}err{% endif %}">{{ a.status }}</span></td>
+        <td class="muted">{{ a.last_used_at | fmt_dt }}</td>
+        <td class="muted">{{ a.notes | truncate(40) }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">No accounts registered.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

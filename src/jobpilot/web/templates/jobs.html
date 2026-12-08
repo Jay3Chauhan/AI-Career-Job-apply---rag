@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Jobs · JobPilot{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Jobs</h1>
+    <p class="sub">Everything discovered or added by hand. Filters apply instantly.</p>
+  </div>
+  <div class="head-actions">
+    <form hx-post="/controls/discover" hx-target="#toasts" hx-swap="afterbegin" hx-disabled-elt="find button">
+      <button class="btn secondary"><span class="btn-label">⟳ Discover</span><span class="spinner htmx-indicator"></span></button>
+    </form>
+    <form hx-post="/controls/match" hx-target="#toasts" hx-swap="afterbegin" hx-disabled-elt="find button">
+      <input type="hidden" name="rescore" value="1" />
+      <button class="btn secondary" title="Re-score all jobs not yet applied (after editing keywords/profile)"><span class="btn-label">↻ Re-score</span><span class="spinner htmx-indicator"></span></button>
+    </form>
+    <form class="row" hx-post="/controls/apply" hx-target="#toasts" hx-swap="afterbegin" hx-disabled-elt="find button">
+      <input type="number" name="limit" value="5" min="1" max="50" class="num" title="How many jobs" />
+      <button class="btn {% if not dry_run %}btn-live{% endif %}"><span class="btn-label">▶ {{ 'Dry-run next' if dry_run else 'Apply LIVE next' }}</span><span class="spinner htmx-indicator"></span></button>
+    </form>
+  </div>
+</div>
+
+<details class="card add-box" {% if counts.get('all', 0) == 0 %}open{% endif %}>
+  <summary><strong>+ Add job links</strong> <span class="muted small">paste one or more URLs — they go straight to the queue</span></summary>
+  <form class="add-url" hx-post="/jobs/add" hx-target="#toasts" hx-swap="afterbegin" hx-disabled-elt="find button"
+        hx-on::after-request="if(event.detail.successful) this.reset()">
+    <textarea name="urls" rows="3" placeholder="https://job-boards.greenhouse.io/company/jobs/123&#10;https://jobs.lever.co/company/uuid&#10;https://www.linkedin.com/jobs/view/123…"></textarea>
+    <div class="row">
+      <button type="submit" name="then" value="queue" class="btn secondary"><span class="btn-label">Add to queue</span><span class="spinner htmx-indicator"></span></button>
+      <button type="submit" name="then" value="apply" class="btn"><span class="btn-label">Add &amp; apply now</span><span class="spinner htmx-indicator"></span></button>
+    </div>
+  </form>
+</details>
+
+<form id="job-filters" class="filters" hx-get="/jobs" hx-target="#jobs-results" hx-push-url="true"
+      hx-trigger="change, keyup changed delay:350ms from:input[name=q], jp:jobs-changed from:body" hx-indicator="#jobs-loading">
+  <input type="hidden" name="status" value="{{ filter_status }}" id="status-input" />
+  <input type="search" name="q" value="{{ filter_q }}" placeholder="Search title, company, location…" class="grow" />
+  <select name="source">
+    <option value="">All sources</option>
+    {% for s in sources %}<option value="{{ s }}" {% if filter_source == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+  </select>
+  <select name="min_score" title="Minimum match score">
+    <option value="">Any score</option>
+    {% for v in ['0.5', '0.6', '0.7', '0.8'] %}<option value="{{ v }}" {% if filter_min_score and filter_min_score|string == v %}selected{% endif %}>score ≥ {{ v }}</option>{% endfor %}
+  </select>
+  <select name="sort">
+    {% for k, label in [('score', 'Best match'), ('newest', 'Newest'), ('updated', 'Recently updated'), ('company', 'Company A–Z')] %}
+    <option value="{{ k }}" {% if filter_sort == k %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <span id="jobs-loading" class="htmx-indicator"><span class="spinner"></span></span>
+</form>
+
+<div id="jobs-results">
+  {% include "partials/jobs_results.html" %}
+</div>
+{% endblock %}

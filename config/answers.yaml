@@ -1,0 +1,79 @@
+# Screening Q&A bank. Keys are question patterns (case-insensitive substring / meaning).
+# Answers are reused across portals. Learned answers from the dashboard are stored in SQLite.
+
+answers:
+  - question: "Are you willing to relocate?"
+    answer: "Yes"
+    tags: [relocation]
+
+  - question: "Are you willing to work from office / onsite?"
+    answer: "Yes, open to hybrid and onsite"
+    tags: [work_mode]
+
+  - question: "Are you comfortable with hybrid work?"
+    answer: "Yes"
+    tags: [work_mode]
+
+  - question: "Do you require visa sponsorship?"
+    answer: "No"
+    tags: [visa]
+
+  - question: "Are you authorized to work in India?"
+    answer: "Yes"
+    tags: [authorization]
+
+  - question: "What is your notice period?"
+    answer: "30 days"
+    tags: [notice]
+
+  - question: "What is your current CTC?"
+    answer: "{{compensation.current_ctc_lpa}} LPA"
+    tags: [ctc]
+
+  - question: "What is your expected CTC?"
+    answer: "{{compensation.expected_ctc_lpa}} LPA"
+    tags: [ctc]
+
+  - question: "Why do you want to join this company?"
+    answer: "I am excited about the product and the engineering challenges. My experience aligns well with the role, and I want to contribute to high-impact work while growing with the team."
+    tags: [motivation]
+
+  - question: "Why are you looking for a change?"
+    answer: "I am looking for a role with greater ownership, stronger technical challenges, and an opportunity to grow with a product-focused engineering team."
+    tags: [motivation]
+
+  - question: "Tell us about yourself"
+    answer: "I am a software engineer with hands-on experience building production systems. I focus on clean design, reliable delivery, and continuous learning. Please see my resume for detailed experience."
+    tags: [intro]
+
+  - question: "How did you hear about this role?"
+    answer: "Job portal / company careers page"
+    tags: [source]
+
+  - question: "Do you have experience with [skill]?"
+    answer: "Yes, as listed in my resume and skills section."
+    tags: [skills]
+
+  - question: "Rate your proficiency"
+    answer: "4"
+    tags: [rating]
+
+  - question: "Are you open to working in shifts?"
+    answer: "Prefer daytime; open to discussion for critical releases"
+    tags: [shifts]
+
+  - question: "Preferred start date"
+    answer: "As per notice period / immediately after offer"
+    tags: [start_date]
+
+  - question: "Have you previously applied or worked here?"
+    answer: "No"
+    tags: [history]
+
+  - question: "Do you have any relatives working here?"
+    answer: "No"
+    tags: [history]
+
+  - question: "Salary expectation"
+    answer: "{{compensation.expected_ctc_lpa}} LPA"
+    tags: [ctc]

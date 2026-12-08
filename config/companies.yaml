@@ -1,0 +1,87 @@
+# Company job boards for discovery (public APIs, no login needed).
+# Token = the slug in the careers URL:
+#   boards.greenhouse.io/<token>   jobs.lever.co/<token>   jobs.ashbyhq.com/<token>
+# Each board is filtered to India/remote + relevant titles, then capped by `limit` (default 25).
+# All boards below were verified to have India engineering openings.
+
+companies:
+  # --- Greenhouse ---
+  - name: "Stripe"
+    greenhouse_board: "stripe"
+    enabled: true
+  - name: "Okta"
+    greenhouse_board: "okta"
+    enabled: true
+  - name: "Zscaler"
+    greenhouse_board: "zscaler"
+    enabled: true
+  - name: "Databricks"
+    greenhouse_board: "databricks"
+    enabled: true
+  - name: "MongoDB"
+    greenhouse_board: "mongodb"
+    enabled: true
+  - name: "Rubrik"
+    greenhouse_board: "rubrik"
+    enabled: true
+  - name: "GitLab"
+    greenhouse_board: "gitlab"
+    enabled: true
+  - name: "Twilio"
+    greenhouse_board: "twilio"
+    enabled: true
+  - name: "Samsara"
+    greenhouse_board: "samsara"
+    enabled: true
+  - name: "Coinbase"
+    greenhouse_board: "coinbase"
+    enabled: true
+  - name: "Turing"
+    greenhouse_board: "turing"
+    enabled: true
+  - name: "Druva"
+    greenhouse_board: "druva"
+    enabled: true
+  - name: "Elastic"
+    greenhouse_board: "elastic"
+    enabled: true
+
+  # --- Lever ---
+  - name: "Meesho"
+    lever_board: "meesho"
+    enabled: true
+  - name: "Zeta"
+    lever_board: "zeta"
+    enabled: true
+  - name: "Paytm"
+    lever_board: "paytm"
+    enabled: true
+  - name: "Saviynt"
+    lever_board: "saviynt"
+    enabled: true
+  - name: "CRED"
+    lever_board: "cred"
+    enabled: true
+
+  # --- Ashby ---
+  - name: "Sarvam AI"
+    ashby_board: "sarvam"
+    enabled: true
+  - name: "OpenAI"
+    ashby_board: "openai"
+    enabled: true
+  - name: "Supabase"
+    ashby_board: "supabase"
+    enabled: true
+  - name: "Atlan"
+    ashby_board: "atlan"
+    enabled: true
+  - name: "Composio"
+    ashby_board: "composio"
+    enabled: true
+  - name: "ElevenLabs"
+    ashby_board: "elevenlabs"
+    enabled: true
+  - name: "PostHog"
+    ashby_board: "posthog"
+    enabled: true

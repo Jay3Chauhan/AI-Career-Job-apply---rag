@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Application #{{ application.id }} · JobPilot{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/applications">← Applications</a>{% if job %} · <a href="/jobs/{{ job.id }}">job</a>{% endif %}</p>
+<div class="page-head">
+  <div>
+    <h1>Attempt #{{ application.id }}{% if job %} · {{ job.title | truncate(60) }}{% endif %}</h1>
+    <p class="sub">{% if job %}{{ job.company }} · <a href="{{ job.url }}" target="_blank" rel="noopener">open posting ↗</a> · {% endif %}
+      {{ 'dry run' if application.dry_run else 'LIVE' }} · {{ fmt_dt(application.created_at) }}
+      {% if application.started_at and application.finished_at %} · took {{ duration(application.started_at, application.finished_at) }}{% endif %}</p>
+  </div>
+  <div class="head-actions">
+    <span class="badge big {{ tone(application.status) }}">{{ status_label(application.status) }}</span>
+    {% if job %}
+    <form hx-post="/controls/apply-job/{{ job.id }}" hx-target="#toasts" hx-swap="afterbegin" hx-disabled-elt="find button">
+      <button class="btn secondary"><span class="btn-label">↻ Try again</span><span class="spinner htmx-indicator"></span></button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if application.error %}<div class="callout {{ 'warn' if application.status == 'needs_review' else 'err' }}">{{ application.error }}</div>{% endif %}
+
+{% if reviews %}
+<section class="card">
+  <div class="card-head"><h2>Questions raised</h2><a class="small" href="/review">review →</a></div>
+  <ul class="plain">
+  {% for r in reviews %}<li><span class="badge {{ 'warn' if r.status == 'open' else 'muted' }}">{{ r.status }}</span> {{ r.question | truncate(150) }}{% if r.resolved_answer %} → <strong>{{ r.resolved_answer | truncate(60) }}</strong>{% endif %}</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% for step in steps %}
+<section class="card">
+  <div class="card-head">
+    <h2>Page {{ (step.get('index', loop.index0) | int) + 1 }} · {{ (step.get('page_state') or '') | replace('_', ' ') }}</h2>
+    <span class="muted small">{{ step.get('navigation', '') | replace('_', ' ') }}</span>
+  </div>
+  <div class="step-body">
+    <div class="step-main">
+      {% if step.filled %}
+      <table class="data fills">
+        <thead><tr><th></th><th>Field</th><th>Value</th><th>Source</th></tr></thead>
+        <tbody>
+        {% for f in step.filled %}
+          <tr class="{{ '' if f.get('ok') else 'bad' }}">
+            <td>{{ '✓' if f.get('ok') else '✗' }}</td>
+            <td>{{ f.get('label') | truncate(80) }}<div class="muted small">{{ f.get('type') or '' }}</div></td>
+            <td class="val">{{ (f.get('value') or '') | truncate(140) }}</td>
+            <td><span class="src-tag src-{{ (f.get('source') or '').split(':')[0] }}">{{ (f.get('source') or '') | replace('profile:', 'profile · ') }}</span>
+              {% if f.get('confidence') is not none and f.get('confidence') < 0.9 %}<div class="muted small">{{ (f.get('confidence') * 100) | round | int }}%</div>{% endif %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p class="muted small">{{ step.get('reason') or 'No fields filled on this page.' }}</p>
+      {% endif %}
+      {% if step.get('missing') %}<div class="callout warn small"><strong>Still empty:</strong> {{ step.get('missing') | join(' · ') | truncate(400) }}</div>{% endif %}
+      {% if step.get('errors') %}<div class="callout err small"><strong>Form errors:</strong> {{ step.get('errors') | join(' · ') | truncate(400) }}</div>{% endif %}
+      <div class="muted small url-line">{{ step.get('url', '') }}</div>
+    </div>
+    {% if step.screenshot_url %}
+    <a class="step-shot" href="{{ step.screenshot_url }}" target="_blank"><img src="{{ step.screenshot_url }}" alt="screenshot" loading="lazy" /></a>
+    {% endif %}
+  </div>
+</section>
+{% else %}
+<div class="card empty">No steps recorded.</div>
+{% endfor %}
+
+{% if application.cover_letter %}
+<section class="card">
+  <h2>Cover letter used</h2>
+  <div class="description">{{ application.cover_letter }}</div>
+</section>
+{% endif %}
+{% endblock %}

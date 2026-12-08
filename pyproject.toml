@@ -1,0 +1,52 @@
+[project]
+name = "jobpilot"
+version = "0.1.0"
+description = "Fully automatic job application agent with DOM form engine, free LLM router, and admin dashboard"
+readme = "README.md"
+authors = [
+    { name = "Jay Chauhan", email = "cjay32338@gmail.com" }
+]
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "aiofiles>=24.1",
+    "apscheduler>=3.10",
+    "fastapi>=0.115",
+    "fastembed>=0.5",
+    "google-genai>=1.0",
+    "httpx>=0.28",
+    "imap-tools>=1.7",
+    "jinja2>=3.1",
+    "openai>=1.58",
+    "orjson>=3.10",
+    "patchright>=1.49",
+    "pydantic-settings>=2.6",
+    "pymupdf>=1.24",
+    "python-dotenv>=1.0",
+    "python-multipart>=0.0.12",
+    "pyyaml>=6.0",
+    "rapidfuzz>=3.10",
+    "rich>=13",
+    "sqlmodel>=0.0.22",
+    "sse-starlette>=2.1",
+    "tenacity>=9.0",
+    "typer>=0.15",
+    "uvicorn[standard]>=0.32",
+]
+
+[project.optional-dependencies]
+# Optional last-resort agent; install manually if needed: uv pip install 'browser-use==1.0.11'
+dev = ["pytest>=8.0", "ruff>=0.8"]
+
+[project.scripts]
+jobpilot = "jobpilot.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+package = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

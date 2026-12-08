@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}JobPilot{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css?v=3" />
+  <script src="/static/htmx.min.js"></script>
+</head>
+<body hx-headers='{"X-JobPilot": "1"}'>
+{% set path = request.url.path %}
+<div class="layout">
+  <nav class="sidebar">
+    <a class="brand" href="/"><span class="logo">✈</span> JobPilot</a>
+    <a href="/" class="{% if path == '/' %}active{% endif %}"><span class="ico">◧</span> Overview</a>
+    <a href="/jobs" class="{% if path.startswith('/jobs') %}active{% endif %}"><span class="ico">☰</span> Jobs</a>
+    <a href="/review" class="{% if path.startswith('/review') %}active{% endif %}"><span class="ico">✎</span> Review
+      {% if open_review_count %}<span class="count">{{ open_review_count }}</span>{% endif %}</a>
+    <a href="/applications" class="{% if path.startswith('/applications') %}active{% endif %}"><span class="ico">✓</span> Applications</a>
+    <a href="/activity" class="{% if path.startswith('/activity') %}active{% endif %}"><span class="ico">↻</span> Activity</a>
+    <a href="/live" class="{% if path.startswith('/live') %}active{% endif %}"><span class="ico">▣</span> Screenshots</a>
+    <div class="nav-sep">Setup</div>
+    <a href="/profile" class="{% if path.startswith('/profile') %}active{% endif %}"><span class="ico">☺</span> Profile</a>
+    <a href="/answers" class="{% if path.startswith('/answers') %}active{% endif %}"><span class="ico">❝</span> Answers</a>
+    <a href="/accounts" class="{% if path.startswith('/accounts') %}active{% endif %}"><span class="ico">⚿</span> Accounts</a>
+    <a href="/settings" class="{% if path.startswith('/settings') %}active{% endif %}"><span class="ico">⚙</span> Settings</a>
+  </nav>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="indicator" hx-get="/activity/indicator" hx-trigger="load, every 2s, jp:refresh from:body" hx-swap="innerHTML"></div>
+      <form class="mode" hx-post="/controls/dry-run" hx-target="#toasts" hx-swap="afterbegin"
+            {% if dry_run %}hx-confirm="Switch to LIVE mode? Applications will really be submitted."{% endif %}>
+        <input type="hidden" name="enabled" value="{{ 'false' if dry_run else 'true' }}" />
+        {% if dry_run %}
+        <button type="submit" class="pill pill-safe" title="Forms are filled but never submitted. Click to go live.">● Dry run</button>
+        {% else %}
+        <button type="submit" class="pill pill-live" title="Applications are really submitted. Click for dry run.">● LIVE</button>
+        {% endif %}
+      </form>
+    </header>
+    <main class="content">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<script>
+  // Toasts fade out on their own.
+  document.body.addEventListener("htmx:afterSwap", (e) => {
+    document.querySelectorAll("#toasts .toast:not([data-timed])").forEach((t) => {
+      t.dataset.timed = "1";
+      setTimeout(() => t.classList.add("leaving"), 5000);
+      setTimeout(() => t.remove(), 5600);
+    });
+  });
+  // Surface server errors instead of failing silently.
+  document.body.addEventListener("htmx:responseError", (e) => {
+    const box = document.getElementById("toasts");
+    const div = document.createElement("div");
+    div.className = "toast err";
+    div.textContent = "Request failed (" + e.detail.xhr.status + "). Check the terminal running the dashboard.";
+    box.prepend(div);
+    setTimeout(() => div.remove(), 7000);
+  });
+  document.body.addEventListener("htmx:sendError", () => {
+    const box = document.getElementById("toasts");
+    const div = document.createElement("div");
+    div.className = "toast err";
+    div.textContent = "Dashboard not reachable — is `jobpilot dashboard` still running?";
+    box.prepend(div);
+    setTimeout(() => div.remove(), 7000);
+  });
+  // Select-all checkboxes in tables.
+  document.addEventListener("change", (e) => {
+    if (e.target.matches("[data-select-all]")) {
+      document.querySelectorAll(e.target.dataset.selectAll).forEach((c) => (c.checked = e.target.checked));
+    }
+    const bar = document.getElementById("bulk-bar");
+    if (bar) {
+      const n = document.querySelectorAll("input[name=ids]:checked").length;
+      bar.classList.toggle("show", n > 0);
+      const label = bar.querySelector("[data-count]");
+      if (label) label.textContent = n + " selected";
+    }
+  });
+  // Review: clicking an option chip fills the answer box.
+  document.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-fill]");
+    if (!chip) return;
+    const input = document.getElementById(chip.dataset.target);
+    if (input) { input.value = chip.dataset.fill; input.focus(); }
+    chip.parentElement.querySelectorAll("[data-fill]").forEach((c) => c.classList.toggle("on", c === chip));
+  });
+</script>
+</body>
+</html>

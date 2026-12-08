@@ -1,0 +1,2 @@
+# One job URL per line. Lines starting with # are ignored.
+# https://boards.greenhouse.io/example/jobs/123

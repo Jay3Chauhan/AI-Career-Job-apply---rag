@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}{{ job.title or 'Job' }} · JobPilot{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/jobs">← Jobs</a></p>
+<div class="page-head">
+  <div>
+    <h1>{{ job.title or '(untitled job)' }}</h1>
+    <p class="sub">{{ job.company }}{% if job.location %} · {{ job.location }}{% endif %} · <span class="src">{{ job.source }}</span>
+      · <a href="{{ job.url }}" target="_blank" rel="noopener">open posting ↗</a>
+      {% if career_url %} · <a href="{{ career_url }}" target="_blank" rel="noopener" class="muted">company page ↗</a>{% endif %}</p>
+  </div>
+  <div class="head-actions">
+    <span class="badge big {{ tone(job.status) }}">{{ status_label(job.status) }}</span>
+    <form hx-post="/controls/apply-job/{{ job.id }}" hx-target="#toasts" hx-swap="afterbegin" hx-disabled-elt="find button">
+      <button class="btn {% if not dry_run %}btn-live{% endif %}"><span class="btn-label">▶ {{ 'Dry-run apply now' if dry_run else 'Apply LIVE now' }}</span><span class="spinner htmx-indicator"></span></button>
+    </form>
+    {% for st, label in manual_statuses.items() if st != job.status %}
+    <form method="post" action="/jobs/{{ job.id }}/status" hx-post="/jobs/{{ job.id }}/status" hx-target="#toasts" hx-swap="afterbegin"
+          hx-on::after-request="if(event.detail.successful) setTimeout(() => location.reload(), 600)">
+      <input type="hidden" name="status" value="{{ st }}" />
+      <button class="btn secondary small-btn">{{ {'queued': 'Queue', 'skipped': 'Skip', 'applied': 'Mark applied', 'ready': 'Mark ready'}[st] }}</button>
+    </form>
+    {% endfor %}
+  </div>
+</div>
+
+{% if last_error and job.status in ('failed', 'needs_review') %}
+<div class="callout warn"><strong>Last attempt:</strong> {{ last_error }}</div>
+{% endif %}
+{% if skip_reason and job.status == 'skipped' %}
+<div class="callout muted"><strong>Skipped because:</strong> {{ skip_reason }}</div>
+{% endif %}
+
+{% if reviews %}
+<section class="card">
+  <div class="card-head"><h2>Open questions ({{ reviews|length }})</h2><a href="/review" class="small">answer them →</a></div>
+  <ul class="plain">
+    {% for r in reviews %}<li><span class="badge warn">{{ r.kind | replace('_', ' ') }}</span> {{ r.question | truncate(160) }}</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<div class="grid-2">
+  <section class="card">
+    <h2>Attempts</h2>
+    <table class="data">
+      <tbody>
+      {% for a in applications %}
+        <tr>
+          <td><a href="/applications/{{ a.id }}">#{{ a.id }}</a></td>
+          <td><span class="badge {{ tone(a.status) }}">{{ status_label(a.status) }}</span> {% if a.dry_run %}<span class="muted small">dry run</span>{% endif %}</td>
+          <td class="muted small">{{ a.error | truncate(80) }}</td>
+          <td class="muted small nowrap">{{ ago(a.created_at) }}</td>
+        </tr>
+      {% else %}
+        <tr><td class="empty">Not attempted yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Why this match ({{ '%.2f' | format(job.match_score or 0) }})</h2>
+    {% if score_detail %}
+    <div class="score-bars">
+      {% for key, label in [('title', 'Title fit'), ('location', 'Location fit'), ('resume', 'Resume similarity')] %}
+        {% if score_detail.get(key) is not none %}
+        {% set v = score_detail.get(key) | float %}
+        <div class="sb-row"><span class="sb-label">{{ label }}</span>
+          <div class="bar"><span style="width: {{ (v * 100) | round | int }}%"></span></div>
+          <span class="sb-val">{{ '%.2f' | format(v) }}</span></div>
+        {% endif %}
+      {% endfor %}
+    </div>
+    {% for k, v in score_detail.items() if k not in ('title', 'location', 'resume') %}
+      <div class="muted small">{{ k | replace('_', ' ') }}: {{ v }}</div>
+    {% endfor %}
+    {% else %}
+    <p class="muted small">{% if job.source == 'manual' %}Added by you — queued without scoring.{% else %}Not scored yet.{% endif %}</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <h2>Activity for this job</h2>
+  <div hx-get="/activity/panel?job_id={{ job.id }}&limit=40&compact=1" hx-trigger="load, every 3s, jp:refresh from:body" hx-swap="innerHTML">
+    <div class="empty small"><span class="spinner"></span> Loading…</div>
+  </div>
+</section>
+
+{% if job.description %}
+<section class="card">
+  <h2>Description</h2>
+  <div class="description">{{ job.description | truncate(6000) }}</div>
+</section>
+{% endif %}
+{% endblock %}

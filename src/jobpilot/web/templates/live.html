@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Screenshots · JobPilot{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Screenshots</h1>
+    <p class="sub">The latest pages the browser saw (refreshes every 5s). Every attempt keeps its screenshots under <code>data/screenshots/</code>.</p>
+  </div>
+</div>
+<div class="callout muted small">
+  {% if headless %}The browser runs <strong>hidden</strong> (HEADLESS=true). To watch it fill forms, set <code>HEADLESS=false</code> in <code>.env</code> and restart the dashboard.
+  {% else %}The browser opens as a <strong>visible Chrome window</strong> on this PC while applying — you can watch it live there.{% endif %}
+  To log in to LinkedIn/Naukri/Workday once: <code>uv run jobpilot browser https://www.linkedin.com/login</code>
+</div>
+<div hx-get="/live/shots" hx-trigger="every 5s, jp:refresh from:body" hx-swap="innerHTML">
+  {% include "partials/shots.html" %}
+</div>
+{% endblock %}

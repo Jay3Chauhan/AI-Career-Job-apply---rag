@@ -1,0 +1,11 @@
+{% if running %}
+  {% for t in running[:2] %}
+  <a class="running-chip" href="/activity?task={{ t.id }}" title="{{ t.progress_label }}">
+    <span class="spinner"></span>
+    <span class="rc-title">{{ t.title | truncate(48) }}</span>
+    {% if t.progress_total %}<span class="rc-prog">{{ t.progress_current }}/{{ t.progress_total }}</span>{% endif %}
+  </a>
+  {% endfor %}
+{% else %}
+  <span class="idle-chip">● Idle</span>
+{% endif %}

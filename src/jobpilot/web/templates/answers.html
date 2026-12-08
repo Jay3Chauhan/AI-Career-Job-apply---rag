@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Answer bank · JobPilot{% endblock %}
+{% block content %}
+<h1>Answer bank</h1>
+
+<div class="card">
+  <h2 style="margin-top:0">Add entry</h2>
+  <form method="post" action="/answers">
+    <label>Question
+      <input type="text" name="question" required style="width:100%" />
+    </label>
+    <label style="margin-top:0.5rem">Answer
+      <textarea name="answer" rows="3"></textarea>
+    </label>
+    <label style="margin-top:0.5rem">Tags (comma-separated)
+      <input type="text" name="tags" />
+    </label>
+    <button type="submit" style="margin-top:0.75rem">Add</button>
+  </form>
+</div>
+
+<div class="card" style="padding:0;overflow:auto">
+  <table class="data">
+    <thead>
+      <tr><th>Question</th><th>Answer</th><th>Source</th><th>Uses</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for e in entries %}
+      {% if edit_id == e.id %}
+      <tr>
+        <td colspan="5">
+          <form method="post" action="/answers/{{ e.id }}">
+            <label>Question <input type="text" name="question" value="{{ e.question }}" style="width:100%" /></label>
+            <label style="margin-top:0.5rem">Answer <textarea name="answer" rows="3">{{ e.answer }}</textarea></label>
+            <label style="margin-top:0.5rem">Tags <input type="text" name="tags" value="{{ e.tags | join(', ') }}" /></label>
+            <button type="submit" style="margin-top:0.5rem">Save</button>
+            <a href="/answers" class="btn secondary" style="margin-left:0.5rem">Cancel</a>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr>
+        <td>{{ e.question | truncate(60) }}</td>
+        <td>{{ e.answer | truncate(80) }}</td>
+        <td><span class="badge">{{ e.source }}</span></td>
+        <td>{{ e.use_count }}</td>
+        <td><a href="/answers/{{ e.id }}/edit">Edit</a></td>
+      </tr>
+      {% endif %}
+    {% else %}
+      <tr><td colspan="5" class="muted">No answer bank entries yet. Run ingest or add manually.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

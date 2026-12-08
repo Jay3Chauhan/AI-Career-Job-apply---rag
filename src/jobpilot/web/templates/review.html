@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Review · JobPilot{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Review</h1>
+    <p class="sub">Questions JobPilot would not guess. Answer once — it’s saved to your answer bank and the job is re-queued automatically.</p>
+  </div>
+</div>
+<div id="review-list">
+  {% include "partials/review_list.html" %}
+</div>
+{% endblock %}

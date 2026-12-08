@@ -1,0 +1,105 @@
+# Edit these fields. JobPilot maps them to form labels via synonyms + fuzzy match.
+
+personal:
+  full_name: "Jay Chauhan"
+  first_name: "Jay"
+  last_name: "Chauhan"
+  email: "csejaychauhan@gmail.com"
+  phone: "8849782280"
+  phone_country_code: "+91"
+  linkedin_url: "https://www.linkedin.com/in/jay-chauhan-5a65921ba/"
+  github_url: "https://github.com/Jay3Chauhan"
+  portfolio_url: "https://www.jaychauhan.tech/"
+  website: "https://www.jaychauhan.tech/"
+  city: "Surat"
+  state: "Gujarat"
+  country: "India"
+  postal_code: "394601"
+  address_line1: "96, Janta Nagar Society, Bardoli, Surat"
+  date_of_birth: "2003-01-05"  # YYYY-MM-DD if required
+  gender: "Male"
+  pronouns: "He/Him"
+
+compensation:
+  current_ctc_lpa: 6
+  expected_ctc_lpa: 10
+  currency: "INR"
+  notice_period_days: 30
+  serving_notice: false
+  last_working_day: ""
+  negotiable: true
+
+experience:
+  total_years: 3
+  relevant_years: 2
+  current_title: "Software Engineer"
+  current_company: "Arhamshare Private Limited"
+  current_start: "2024-01"   # YYYY-MM you joined the current company (employment-history forms)
+  skills:
+    # skill: years
+    Python: 3
+    JavaScript: 1
+    React: 0
+    SQL: 2
+
+education:
+  highest_degree: "Bachelor's"
+  field_of_study: "Computer Science and Engineering"
+  university: "Gujarat Technological University"
+  graduation_year: 2024
+  gpa: 8.29
+
+work_authorization:
+  authorized_to_work_in_india: true
+  authorized_to_work_in_us: false
+  needs_visa_sponsorship: false
+  work_permit_type: "Citizen"
+
+preferences:
+  preferred_locations:
+    - "Bengaluru"
+    - "Pune"
+    - "Mumbai"
+    - "Hyderabad"
+    - "Ahmedabad"
+    - "Delhi"
+    - "Chennai"
+    - "Noida"
+    - "Remote"
+  willing_to_relocate: true
+  remote_ok: true
+  hybrid_ok: true
+  onsite_ok: true
+  job_types:
+    - "Full-time"
+  preferred_roles:
+    - "AI Engineer"
+    - "Generative AI Engineer"
+    - "AI Research Engineer"
+    - "Software Engineer"
+    - "Python Developer"
+    - "AI Developer"
+    - "Backend Engineer"
+
+diversity:
+  # Most forms default to prefer not to say
+  race_ethnicity: "Asian"
+  veteran_status: "No"
+  disability_status: "No"
+  lgbtq: "No"
+
+screening:
+  # Your honest answers to common yes/no screening questions. Remove a line to have
+  # JobPilot ask you (review queue) instead of answering.
+  relatives_at_company: false          # family/relatives/close relationships at the employer
+  outside_business_activities: false   # side business, consulting, advisory/board roles
+  non_compete_or_restrictions: false   # non-compete / post-employment restrictions
+  previously_employed_at:              # companies you've worked for before (others → "No")
+    - "Arhamshare Private Limited"
+  background_check_ok: true            # willing to undergo a background check
+  was_referred: false                  # "were you referred by an employee/leader?"
+  government_official: false           # current/former government official (or relative of one)
+
+files:
+  resume_pdf: "data/resume.pdf"
+  portfolio_pdf: "data/portfolio.pdf"

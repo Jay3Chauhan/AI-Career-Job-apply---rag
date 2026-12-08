@@ -1,0 +1,56 @@
+<nav class="tabs">
+  {% for tab in tabs %}
+  <a href="{{ tab_url(tab) }}" class="tab {% if filter_status == tab %}active{% endif %}"
+     hx-get="{{ tab_url(tab) }}" hx-target="#jobs-results" hx-push-url="true" hx-indicator="#jobs-loading"
+     hx-on:click="document.getElementById('status-input').value='{{ tab }}'">
+    {{ 'All' if tab == 'all' else status_label(tab) }}
+    <span class="tab-count">{{ counts.get(tab, 0) }}</span>
+  </a>
+  {% endfor %}
+</nav>
+
+<form id="bulk-form" hx-post="/jobs/bulk" hx-target="#toasts" hx-swap="afterbegin">
+  <div id="bulk-bar" class="bulk-bar">
+    <span data-count>0 selected</span>
+    <button type="submit" name="action" value="apply" class="btn-xs">▶ Apply now</button>
+    <button type="submit" name="action" value="queued" class="btn-xs">Queue</button>
+    <button type="submit" name="action" value="skipped" class="btn-xs">Skip</button>
+    <button type="submit" name="action" value="applied" class="btn-xs">Mark applied</button>
+  </div>
+
+  <div class="card flush">
+    <table class="data jobs">
+      <thead>
+        <tr>
+          <th class="w-check"><input type="checkbox" data-select-all="input[name=ids]" title="Select all on this page" /></th>
+          <th>Job</th>
+          <th>Location</th>
+          <th class="num-col">Match</th>
+          <th>Status</th>
+          <th class="nowrap">Updated</th>
+          <th class="w-actions"></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for job in jobs %}
+        {% include "partials/job_row.html" %}
+      {% else %}
+        <tr><td colspan="7" class="empty">
+          No jobs here.
+          {% if filter_status == 'queued' %}Run <strong>Discover</strong> or paste job links above.{% elif filter_q %}Try a different search.{% endif %}
+        </td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</form>
+
+{% if pages > 1 %}
+<div class="pager">
+  {% if page > 1 %}<a class="btn-xs" href="{{ page_url(page - 1) }}" hx-get="{{ page_url(page - 1) }}" hx-target="#jobs-results" hx-push-url="true">← Prev</a>{% endif %}
+  <span class="muted small">Page {{ page }} of {{ pages }} · {{ total }} jobs</span>
+  {% if page < pages %}<a class="btn-xs" href="{{ page_url(page + 1) }}" hx-get="{{ page_url(page + 1) }}" hx-target="#jobs-results" hx-push-url="true">Next →</a>{% endif %}
+</div>
+{% else %}
+<div class="pager"><span class="muted small">{{ total }} job(s)</span></div>
+{% endif %}

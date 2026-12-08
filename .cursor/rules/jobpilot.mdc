@@ -1,0 +1,30 @@
+---
+description: JobPilot architecture and coding conventions
+alwaysApply: true
+---
+
+# JobPilot conventions
+
+## Architecture
+
+- Prefer the **deterministic form engine** over full browser agents. LLM calls are batched per page (resolver tier 3), not per click.
+- Adapters only detect URLs, navigate, and handle site quirks. All filling goes through `FormEngine` / `resolve_fields`.
+- LLM order: Groq → Gemini Flash-Lite → OpenRouter → Ollama. Never burn quota on step-by-step click agents unless `adapters/generic` last-resort path is explicitly needed.
+- Uncertain answers, captchas, SMS OTP → `ReviewItem` + notify. Never invent experience or fabricate facts not in resume/profile.
+
+## Code layout
+
+- `browser/` Patchright session, DOM extract, widgets
+- `engine/` page_state, resolver, form_engine, runner
+- `adapters/ats` and `adapters/portals` + `generic.py` + `registry.py`
+- `rag/` ingest + answer bank embeddings (`fastembed` bge-small)
+- `accounts/` password variants + Gmail IMAP
+- `web/` FastAPI+Jinja2+HTMX dashboard (no React build)
+- Config that humans edit lives in `config/*.yaml`, secrets in `.env`
+
+## Practices
+
+- Python 3.12, typed, SQLModel models in `db/models.py`
+- Dry-run must never click final Submit/Apply
+- Persist screenshots under `data/screenshots/`
+- When fixing a broken site: capture DOM fixture, extend widget/adapter, add answer bank entry — use the `debug-apply-adapter` skill
