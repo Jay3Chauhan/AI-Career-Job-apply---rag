@@ -8,7 +8,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# This network drops IPv6. apt and PyPI then sit on a dead route and retry the same file.
+RUN printf '\nprecedence ::ffff:0:0/96 100\n' >> /etc/gai.conf \
+    && printf 'Acquire::ForceIPv4 "true";\nAcquire::Retries "5";\nAcquire::http::Timeout "30";\n' > /etc/apt/apt.conf.d/80-ipv4 \
+    && apt-get update && apt-get install -y --no-install-recommends \
     curl ca-certificates git \
     # Patchright/Chromium deps
     libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
@@ -18,9 +21,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
-
-# Some networks blackhole IPv6; PyPI then hangs until uv gives up.
-RUN printf '\nprecedence ::ffff:0:0/96 100\n' >> /etc/gai.conf
 
 # Slow links time out at uv's 30s default while extracting wheels (uvicorn, tokenizers).
 ENV UV_HTTP_TIMEOUT=600 \
