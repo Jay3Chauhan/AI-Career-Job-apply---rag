@@ -37,9 +37,11 @@ locations:
   - "Pune"
   - "Mumbai"
 
+# Years asked in the job description vs yours (profile.yaml experience.total_years, or `mine` here).
+# With 3 years: "1-3", "2-4", "3-5", "3+" fit; "4+" is a stretch (kept, ranked lower);
+# "5+" and above, and fresher-only "0-1" roles, are skipped. Raise `stretch` to be less strict.
 experience_years:
-  min: 0
-  max: 8
+  stretch: 1
 
 exclude_companies:
   - "Example Corp To Skip"
@@ -49,7 +51,8 @@ exclude_keywords:
   - "internship only"
   - "commission only"
 
-# Final score = 45% title fit + 20% location fit + 35% resume similarity (0..1).
+# Final score = (35% title fit + 20% AI/Python stack fit + 15% location fit + 30% resume similarity)
+# x experience fit (1.0 when the years asked suit you, 0.9 for a stretch).
 match_threshold: 0.55
 borderline_band: 0.10
 

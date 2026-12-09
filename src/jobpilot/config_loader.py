@@ -81,7 +81,7 @@ class SearchConfig(BaseModel):
     focus_keywords: list[str] = Field(default_factory=list)
     focus_boost: float = 0.1
     locations: list[str] = Field(default_factory=list)
-    experience_years: dict[str, int] = Field(default_factory=dict)
+    experience_years: dict[str, float] = Field(default_factory=dict)
     exclude_companies: list[str] = Field(default_factory=list)
     exclude_keywords: list[str] = Field(default_factory=list)
     match_threshold: float = 0.55

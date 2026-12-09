@@ -8,15 +8,16 @@ from sqlmodel import Session, select
 from jobpilot.config_loader import SearchConfig, load_search
 from jobpilot.db.models import DocumentChunk, Job, JobStatus
 from jobpilot.db.session import get_session
-from jobpilot.discovery.filters import clear_caches, title_relevance
+from jobpilot.discovery.filters import clear_caches, my_years, stretch_years, title_relevance
+from jobpilot.discovery.fit import experience_fit, stack_fit
 from jobpilot.geo import is_india, location_fit, title_names_foreign_place
 from jobpilot.llm.router import LLMRouter
 from jobpilot.rag.embeddings import cosine_similarity, embed_texts
 
 logger = logging.getLogger(__name__)
 
-# Weights of the final score (0..1).
-W_TITLE, W_LOCATION, W_RESUME = 0.45, 0.20, 0.35
+# Weights of the final score (0..1); the sum is then scaled by the experience fit.
+W_TITLE, W_STACK, W_LOCATION, W_RESUME = 0.35, 0.20, 0.15, 0.30
 
 
 def _resume_chunk_embeddings(session: Session) -> list[list[float]]:
@@ -54,14 +55,29 @@ def score_job(job: Job, emb: list[float] | None, chunk_embs: list[list[float]]) 
     if not is_india(job.location) and title_names_foreign_place(job.title):
         loc_s = 0.0
     res_s = _resume_similarity(emb or [], chunk_embs)
-    detail = {"title": round(title_s, 2), "location": round(loc_s, 2), "resume": round(res_s, 2)}
+    stack_s, stack_note, stack_skip = stack_fit(job.title, job.description or "")
+    exp_f, exp_note, exp_skip = experience_fit(job.description or "", my_years(), stretch_years())
+    detail: dict[str, Any] = {
+        "title": round(title_s, 2),
+        "stack": round(stack_s, 2),
+        "location": round(loc_s, 2),
+        "resume": round(res_s, 2),
+    }
+    if stack_note:
+        detail["stack_note"] = stack_note
+    if exp_note:
+        detail["experience"] = exp_note
     if title_reason:
         detail["skip_reason"] = title_reason.replace("_", " ")
         return 0.0, detail
     if loc_s < 0.5:
         detail["skip_reason"] = "location outside India/remote"
         return 0.0, detail
-    score = W_TITLE * title_s + W_LOCATION * loc_s + W_RESUME * res_s
+    for reason in (stack_skip, exp_skip):
+        if reason:
+            detail["skip_reason"] = reason
+            return 0.0, detail
+    score = (W_TITLE * title_s + W_STACK * stack_s + W_LOCATION * loc_s + W_RESUME * res_s) * exp_f
     return round(score, 4), detail
 
 

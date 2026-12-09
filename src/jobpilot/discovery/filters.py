@@ -8,6 +8,7 @@ from functools import lru_cache
 from rapidfuzz import fuzz
 
 from jobpilot.config_loader import load_profile, load_search
+from jobpilot.discovery.fit import AI_RE, OTHER_STACK_TITLE_RE, PY_RE
 from jobpilot.geo import is_india, location_fit, title_names_foreign_place
 
 TECH_TITLE_RE = re.compile(
@@ -48,9 +49,21 @@ def _targets() -> tuple[str, ...]:
 @lru_cache(maxsize=1)
 def _years() -> float:
     try:
-        return float((load_profile().experience or {}).get("total_years") or 0)
+        mine = load_search().experience_years.get("mine")
+        return float(mine if mine is not None else (load_profile().experience or {}).get("total_years") or 0)
     except (TypeError, ValueError):
         return 0.0
+
+
+def my_years() -> float:
+    return _years()
+
+
+def stretch_years() -> float:
+    try:
+        return float(load_search().experience_years.get("stretch", 1))
+    except (TypeError, ValueError):
+        return 1.0
 
 
 def clear_caches() -> None:
@@ -68,6 +81,8 @@ def title_relevance(title: str) -> tuple[float, str]:
         return 0.0, "non_tech_title"
     if not TECH_TITLE_RE.search(t):
         return 0.0, "non_tech_title"
+    if OTHER_STACK_TITLE_RE.search(t) and not (AI_RE.search(t) or PY_RE.search(t)):
+        return 0.0, "other_stack_title"
     years = _years()
     if years < 7 and TOO_SENIOR_RE.search(t):
         return 0.0, "too_senior"

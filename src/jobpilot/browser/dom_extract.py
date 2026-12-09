@@ -24,6 +24,9 @@ class FormField:
     validation_error: str = ""
     tag: str = "input"
     placeholder: str = ""
+    # How to operate a non-native control: "listbox_button" (button + role=listbox popup),
+    # "wd_prompt" (Workday search-and-pick), "" for native inputs.
+    widget: str = ""
 
     @property
     def is_choice(self) -> bool:
@@ -215,6 +218,11 @@ _EXTRACT_FIELDS_JS = (
     return el.getAttribute('aria-invalid') === 'true' ? 'invalid' : '';
   };
 
+  // Bot traps (Workday "beecatcher": "This input is for robots only") — filling one gets the form rejected.
+  const HONEYPOT_RE = /robots only|leave (this )?(field )?(blank|empty)|do not (fill|enter)|honeypot/i;
+  const isHoneypot = (el) => /beecatcher|honeypot/i.test((el.getAttribute('data-automation-id') || '') + ' ' + (el.name || '') + ' ' + (el.className || ''));
+  const PLACEHOLDER_RE = /^(select one|select|choose( one)?|please select|--.*)$/i;
+
   const out = [];
   const seenGroups = new Set();
   const nodes = document.querySelectorAll('input, select, textarea');
@@ -223,7 +231,10 @@ _EXTRACT_FIELDS_JS = (
     const type = (el.getAttribute('type') || '').toLowerCase();
     if (['hidden', 'submit', 'button', 'image', 'reset', 'password', 'file', 'search'].includes(type)) continue;
     if (el.getAttribute('role') === 'searchbox') continue;
+    if (isHoneypot(el)) continue;
     if (el.closest('header, nav, footer, [role="search"], #onetrust-consent-sdk, [class*="cookie"]')) continue;
+    // Option rows inside an open Workday prompt popup are not questions.
+    if (el.closest('[data-automation-id="activeListContainer"], [data-automation-id="promptOption"], [data-automation-id="promptLeafNode"]')) continue;
     if (el.disabled || el.readOnly && type !== 'radio' && type !== 'checkbox') continue;
     // react-select & co. render a hidden "required" proxy input next to the real combobox.
     if (type !== 'radio' && type !== 'checkbox' && tag === 'input' &&
@@ -274,21 +285,69 @@ _EXTRACT_FIELDS_JS = (
     }
 
     const role = el.getAttribute('role');
-    if (role === 'combobox' || el.getAttribute('aria-autocomplete') === 'list' || el.closest('[class*="select__control"]')) {
+    let widget = '';
+    const auto = el.getAttribute('data-automation-id') || '';
+    const promptBox = el.closest('[data-automation-id="multiSelectContainer"], [data-uxi-widget-type="multiselect"]');
+    if (promptBox || auto === 'searchBox' || el.getAttribute('data-uxi-widget-type') === 'selectinput') {
+      // Workday search-and-pick: typed text means nothing until an option is clicked.
+      fieldType = 'combobox';
+      widget = 'wd_prompt';
+      const box = el.closest('[data-automation-id^="formField"]') || promptBox || el.parentElement;
+      current = Array.from(box.querySelectorAll('[data-automation-id="selectedItem"]')).map(textOf).filter(Boolean).join(', ');
+    } else if (role === 'combobox' || el.getAttribute('aria-autocomplete') === 'list' || el.closest('[class*="select__control"]')) {
       fieldType = 'combobox';
       // react-select keeps the chosen value outside the input.
       const ctl = el.closest('[class*="select__control"], [class*="control"]');
       const single = ctl && ctl.querySelector('[class*="singleValue"], [class*="single-value"]');
       if (single) current = textOf(single);
     }
+    const datePart = /^dateSection(Month|Day|Year)-input$/.exec(auto);
+    if (datePart) {
+      const box = el.closest('[data-automation-id^="formField"]');
+      const head = box && box.querySelector('label, legend');
+      label = `${head ? textOf(head) : label} (${datePart[1].toLowerCase()})`;
+      fieldType = 'text';
+    }
+    if (HONEYPOT_RE.test(label)) continue;
     if (/\*|✱|\(required\)/i.test(label)) required = true;
-    label = label.replace(/\s*[\*✱]\s*$/, '').replace(/\(required\)/i, '').trim();
+    label = label.replace(/\s*[\*✱]\s*/g, ' ').replace(/\(required\)/i, '').replace(/\s+/g, ' ').trim();
 
     out.push({
       name, label, field_type: fieldType, required, options,
       current_value: current, selector, frame_selector: '',
       validation_error: validationFor(el), tag,
       placeholder: el.getAttribute('placeholder') || '',
+      widget,
+    });
+  }
+
+  // Button dropdowns (Workday "Select One", Headless UI…): a <button aria-haspopup="listbox"> whose
+  // options only exist in the DOM while it is open.
+  for (const el of document.querySelectorAll('button[aria-haspopup="listbox"]')) {
+    if (!isVisible(el) || el.disabled) continue;
+    if (el.closest('header, nav, footer, [role="search"], #onetrust-consent-sdk')) continue;
+    let label = labelFor(el);
+    const aria = el.getAttribute('aria-label') || '';
+    const text = textOf(el);
+    // Workday's aria-label is "<current value> Required" ("Select One Required", "No Required"), never the question.
+    if (!label || label === clean(aria)) {
+      const box = el.closest('fieldset, [data-automation-id^="formField"]');
+      const head = box && box.querySelector('legend, label');
+      label = head && !head.contains(el) ? textOf(head) : '';
+    }
+    if (!label.trim()) {
+      label = aria.replace(/\s*\brequired\b.*$/i, '').trim();
+      if (label.toLowerCase() === text.toLowerCase() || /^select one$/i.test(label)) label = '';
+    }
+    let required = el.getAttribute('aria-required') === 'true' || /\brequired\b/i.test(aria);
+    if (/\*|✱|\(required\)/i.test(label)) required = true;
+    label = label.replace(/\s*[\*✱]\s*/g, ' ').replace(/\(required\)/i, '').replace(/\s+/g, ' ').trim();
+    if (!label) continue;
+    out.push({
+      name: el.getAttribute('name') || el.id || '', label, field_type: 'combobox', required, options: [],
+      current_value: PLACEHOLDER_RE.test(text) ? '' : text, selector: buildSelector(el), frame_selector: '',
+      validation_error: el.getAttribute('aria-invalid') === 'true' ? 'invalid' : validationFor(el), tag: 'button',
+      placeholder: '', widget: 'listbox_button',
     });
   }
   return out;
@@ -322,10 +381,13 @@ _FILE_INPUTS_JS = (
     parts.push((el.id || '') + ' ' + (el.getAttribute('name') || ''));
     const required = el.required || el.getAttribute('aria-required') === 'true' ||
       !!(group && group.getAttribute('aria-required') === 'true') || /[\*✱]/.test(parts.slice(0, -1).join(' '));
+    // Workday empties the input after upload and lists the file next to it (also in a saved draft).
+    const box = el.closest('[data-automation-id="attachments-FileUpload"], [data-automation-id^="formField"]');
+    const listed = !!(box && box.querySelector('[data-automation-id="file-upload-item"], [data-automation-id="file-upload-successful"]'));
     return {
       selector: buildSelector(el),
       label: clean(parts.join(' ')).slice(0, 200),
-      has_file: !!(el.files && el.files.length),
+      has_file: !!(el.files && el.files.length) || listed,
       accept: el.getAttribute('accept') || '',
       required,
     };
@@ -393,6 +455,7 @@ async def extract_fields(page: Page) -> list[FormField]:
                     validation_error=str(item.get("validation_error") or ""),
                     tag=str(item.get("tag") or "input"),
                     placeholder=str(item.get("placeholder") or ""),
+                    widget=str(item.get("widget") or ""),
                 )
             )
     return fields

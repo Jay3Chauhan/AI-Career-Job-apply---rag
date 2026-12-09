@@ -6,11 +6,9 @@ services:
     env_file:
       - .env
     environment:
-      - DISPLAY=:99
-      - HEADLESS=false
+      - HEADLESS=true
       - DASHBOARD_HOST=0.0.0.0
       - DASHBOARD_PORT=8080
-      - NOVNC_URL=http://127.0.0.1:6080
       - OLLAMA_BASE_URL=http://ollama:11434/v1
       - DATABASE_URL=sqlite:///data/jobpilot.db
     volumes:
@@ -19,7 +17,6 @@ services:
       - ./.env:/app/.env:ro
     ports:
       - "8080:8080"
-      - "6080:6080"
     depends_on:
       - ollama
     shm_size: "1gb"

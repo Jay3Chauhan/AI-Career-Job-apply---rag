@@ -4,7 +4,7 @@ Automatic job discovery and apply agent: score roles against your resume, fill f
 
 Dashboard: **http://127.0.0.1:8080**
 
-> **Windows note:** Live noVNC at `:6080` is only for the Ubuntu Docker setup. On Windows the apply browser opens as normal Chrome (headed).
+> **Windows note:** the apply browser opens as normal Chrome. The Ubuntu Docker image runs Chrome headless and saves screenshots.
 
 ---
 
@@ -183,7 +183,7 @@ a LinkedIn connection note (≤300 chars), the referral ask after they accept, a
 | `.env` | API keys, Gmail App Password, `COMMON_PASSWORD`, `DRY_RUN` |
 | `config/profile.yaml` | Name, phone, CTC, skills, locations, `experience.current_start`, `screening` facts (see below) |
 | `config/answers.yaml` | Screening Q&A |
-| `config/search.yaml` | Keywords, `board_queries` (searched on MNC Workday/SmartRecruiters sites), `focus_keywords` (AI / GenAI / RAG / FastAPI titles ranked first), `pacing.max_per_company_30d`, match threshold |
+| `config/search.yaml` | Keywords, `board_queries` (searched on MNC Workday/SmartRecruiters sites), `focus_keywords` (AI / GenAI / RAG / FastAPI titles ranked first), `experience_years.stretch` (a posting whose range includes your years is kept; `stretch: 1` also keeps "4+" when you have 3, and skips "5+" and fresher-only roles), `pacing.max_per_company_30d`, match threshold |
 | `config/companies.yaml` | Greenhouse / Lever / Ashby tokens, `workday_site` (NVIDIA, Citi, Accenture, Adobe, Intel, Salesforce…), `smartrecruiters_id` (Bosch…) |
 | `data/photo.jpg` | Passport-style photo for forms that require one (`files.photo` in profile) |
 | `config/urls.txt` | Manual job URLs |
@@ -206,6 +206,7 @@ screening:
   background_check_ok: true
   was_referred: false
   government_official: false
+  # conflict_of_interest: false      # uncomment with your real answer (Workday conflict-of-interest questions)
 ```
 
 Anything not covered by the profile, the answer bank or the resume goes to **Review** rather than being invented.
@@ -234,22 +235,16 @@ Anything not covered by the profile, the answer bank or the resume goes to **Rev
 
 ## Ubuntu 24/7 host
 
+Full walkthrough (Docker, scheduler, Telegram, Tailscale, boot, backup, desktop-without-Docker): [UBUNTU.md](UBUNTU.md).
+
 ```bash
 git clone <this-repo> /opt/jobpilot && cd /opt/jobpilot
 bash scripts/setup_ubuntu.sh
-# optional: sudo cp scripts/jobpilot.service /etc/systemd/system/ && sudo systemctl enable --now jobpilot
+docker compose exec jobpilot uv run jobpilot ingest
 ```
 
-- Dashboard: `:8080`
-- Live browser (noVNC): `:6080`
-- Remote access: Tailscale
-
-With venv on Linux:
-
-```bash
-source .venv/bin/activate
-jobpilot dashboard
-```
+- Dashboard: http://127.0.0.1:8080
+- Start on boot: `sudo cp scripts/jobpilot.service /etc/systemd/system/ && sudo systemctl enable --now jobpilot` (edit `WorkingDirectory` if the repo is not in `/opt/jobpilot`)
 
 ---
 
@@ -279,7 +274,6 @@ jobpilot dashboard
 | `uv` / `jobpilot` not found | `$env:Path = "$env:USERPROFILE\.local\bin;$env:Path"` then activate `.venv` |
 | `Activate.ps1` blocked | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` |
 | Port 8080 already in use | Stop the old server (`Ctrl+C`) or kill the process using that port |
-| `:6080` does nothing on Windows | Expected — noVNC is Ubuntu/Docker only; use headed Chrome |
 | YAML parse error in `companies.yaml` | Indent list items under `companies:` (see file comments) |
 | Discovery / LLM fails | Put at least `GROQ_API_KEY` or `GOOGLE_API_KEY` in `.env`, or start Ollama; run `jobpilot doctor` |
 | A job keeps going to *Needs review* | Open **Review**, answer the question once — it's saved to the answer bank and reused for every similar form |

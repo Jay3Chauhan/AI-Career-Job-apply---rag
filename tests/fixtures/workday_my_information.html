@@ -1,0 +1,116 @@
+<!doctype html>
+<html><body>
+<!-- Mirrors Workday's "My Information" step markup (automation ids, button listboxes, multiselect prompt). -->
+<div data-automation-id="applyFlowPage">
+  <div data-automation-id="formField-source">
+    <label for="source--source">How Did You Hear About Us?<abbr title="required">*</abbr></label>
+    <div data-automation-id="multiSelectContainer">
+      <ul data-automation-id="selectedItemList" role="listbox"></ul>
+      <input id="source--source" data-automation-id="searchBox" data-uxi-widget-type="selectinput" placeholder="Search" aria-required="true">
+    </div>
+  </div>
+
+  <div data-automation-id="formField-countryPhoneCode">
+    <label for="phoneNumber--countryPhoneCode">Country Phone Code<abbr>*</abbr></label>
+    <div data-automation-id="multiSelectContainer">
+      <ul data-automation-id="selectedItemList" role="listbox">
+        <li data-automation-id="selectedItem"><div data-automation-id="promptOption" data-automation-label="India (+91)">India (+91)</div></li>
+      </ul>
+      <input id="phoneNumber--countryPhoneCode" data-automation-id="searchBox" data-uxi-widget-type="selectinput" placeholder="Search">
+    </div>
+  </div>
+
+  <div data-automation-id="formField-phoneType">
+    <label for="phoneNumber--phoneType">Phone Device Type<abbr>*</abbr></label>
+    <button type="button" id="phoneNumber--phoneType" name="phoneType" aria-haspopup="listbox" aria-label="Phone Device Type Select One Required">Select One</button>
+  </div>
+
+  <div data-automation-id="formField-country">
+    <label for="country--country">Country<abbr>*</abbr></label>
+    <button type="button" id="country--country" name="country" aria-haspopup="listbox" aria-label="Country India Required">India</button>
+  </div>
+
+  <div data-automation-id="formField-dateSignedOn">
+    <label>Date<abbr>*</abbr></label>
+    <input data-automation-id="dateSectionMonth-input" role="spinbutton" aria-label="Month">
+    <input data-automation-id="dateSectionDay-input" role="spinbutton" aria-label="Day">
+    <input data-automation-id="dateSectionYear-input" role="spinbutton" aria-label="Year">
+  </div>
+
+  <!-- Application Questions step: the question is only in the fieldset legend (copied from a Mastercard capture). -->
+  <div data-automation-id="formField-0456b2691d1b10014da56442052f0000"><fieldset><legend><div id="rich-label35"><div data-automation-id="richText"><p><b>Are you NOW legally authorized to work in the country where the position you are applying for is located?</b><abbr title="required" class="requiredAsterisk">*</abbr></p></div></div></legend>
+    <div><button aria-haspopup="listbox" type="button" value="" aria-label=" Select One Required" name="0456b2691d1b10014da56442052f0000" id="primaryQuestionnaire--0456b2691d1b10014da56442052f0000">Select One</button><input type="text" value="" style="width:0;height:0;border:0;padding:0;opacity:0"></div>
+  </fieldset></div>
+
+  <!-- Same question with a saved draft answer: the button's aria-label becomes "No Required". -->
+  <div data-automation-id="formField-0456b2691d1b10014da56442052f0003"><fieldset><legend><div><div data-automation-id="richText"><p><b>Do you now, or will you in the future, require sponsorship for an employment visa?</b><abbr title="required" class="requiredAsterisk">*</abbr></p></div></div></legend>
+    <div><button aria-haspopup="listbox" type="button" value="2" aria-label="No Required" name="0456b2691d1b10014da56442052f0003" id="primaryQuestionnaire--0456b2691d1b10014da56442052f0003">No</button></div>
+  </fieldset></div>
+
+  <div data-automation-id="formField-beecatcher" style="position:relative">
+    <label for="beecatcher">Enter website. This input is for robots only, do not enter if you're human.</label>
+    <input id="beecatcher" data-automation-id="beecatcher" type="text">
+  </div>
+</div>
+
+<div id="popup-layer"></div>
+<script>
+  const layer = document.getElementById('popup-layer');
+  const close = () => { layer.innerHTML = ''; };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+
+  // Button listbox: options exist only while open.
+  const PHONE_TYPES = ['Landline', 'Mobile', 'Fax'];
+  document.querySelectorAll('button[aria-haspopup="listbox"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      close();
+      const list = btn.name === 'country' ? ['India', 'Indonesia'] : btn.name === 'phoneType' ? PHONE_TYPES : ['Yes', 'No'];
+      const ul = document.createElement('ul');
+      ul.setAttribute('role', 'listbox');
+      for (const t of list) {
+        const li = document.createElement('li');
+        li.setAttribute('role', 'option');
+        li.innerHTML = `<div>${t}</div>`;
+        li.addEventListener('click', () => { btn.textContent = t; close(); });
+        ul.appendChild(li);
+      }
+      layer.appendChild(ul);
+    });
+  });
+
+  // Multiselect prompt with categories: "Job Board" opens a sub-list; leaves become chips.
+  const TREE = { 'Job Board': ['LinkedIn', 'Naukri', 'Indeed'], 'Social Media': ['Facebook', 'X'], 'Employee Referral': null, 'Company Website': null };
+  const input = document.getElementById('source--source');
+  const chips = input.closest('[data-automation-id="formField-source"]').querySelector('[data-automation-id="selectedItemList"]');
+  const show = (items) => {
+    close();
+    const box = document.createElement('div');
+    box.setAttribute('data-automation-id', 'activeListContainer');
+    box.setAttribute('role', 'listbox');
+    if (!items.length) box.innerHTML = '<div data-automation-id="promptOption">No Items.</div>';
+    for (const name of items) {
+      const opt = document.createElement('div');
+      opt.setAttribute('data-automation-id', 'promptOption');
+      opt.setAttribute('data-automation-label', name);
+      opt.setAttribute('role', 'option');
+      opt.textContent = name;
+      opt.addEventListener('click', () => {
+        if (TREE[name]) { show(TREE[name]); return; }
+        const li = document.createElement('li');
+        li.setAttribute('data-automation-id', 'selectedItem');
+        li.innerHTML = `<div data-automation-id="promptOption" data-automation-label="${name}">${name}</div>`;
+        chips.appendChild(li);
+      });
+      box.appendChild(opt);
+    }
+    layer.appendChild(box);
+  };
+  const leaves = () => Object.entries(TREE).flatMap(([k, v]) => v ? v : [k]);
+  input.addEventListener('click', () => show(Object.keys(TREE)));
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const q = input.value.trim().toLowerCase();
+    show(q ? leaves().filter((n) => n.toLowerCase().includes(q)) : Object.keys(TREE));
+  });
+</script>
+</body></html>

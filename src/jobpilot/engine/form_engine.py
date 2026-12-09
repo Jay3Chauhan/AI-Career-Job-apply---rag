@@ -12,7 +12,14 @@ from patchright.async_api import Page
 
 from jobpilot.browser.dom_extract import FormField, extract_fields, extract_file_inputs
 from jobpilot.browser.session import BrowserSession
-from jobpilot.browser.widgets import click_found, fill_field, find_navigation, probe_combobox_options, upload_file
+from jobpilot.browser.widgets import (
+    click_found,
+    fill_field,
+    find_navigation,
+    probe_combobox_options,
+    probe_listbox_options,
+    upload_file,
+)
 from jobpilot.config_loader import Profile
 from jobpilot.engine.resolver import resolve_fields
 from jobpilot.llm.router import LLMRouter
@@ -62,6 +69,9 @@ class FormEngine:
         self.tag = _safe_name(tag)
         self.cover_letter = ""
         self.resume_attached = False
+        # Workday & co. empty the <input type=file> after upload; re-filling a page that failed
+        # validation must not attach the same document twice.
+        self._uploaded: set[tuple[str, str, str]] = set()
         self.account_password = ""  # set by the apply loop when a page creates/uses a site account
         self.last_signature: tuple[str, ...] = ()
 
@@ -107,9 +117,13 @@ class FormEngine:
     async def _probe_options(self, fields: list[FormField]) -> None:
         probed = 0
         for f in fields:
-            if f.field_type != "combobox" or f.options or f.current_value or probed >= 20:
+            # Workday prompts list categories, not answers; they are searched while filling instead.
+            if f.field_type != "combobox" or f.widget == "wd_prompt" or f.options or f.current_value or probed >= 20:
                 continue
-            f.options = await probe_combobox_options(self.page, f)
+            if f.widget == "listbox_button":
+                f.options = await probe_listbox_options(self.page, f)
+            else:
+                f.options = await probe_combobox_options(self.page, f)
             probed += 1
 
     def _cover_letter_text(self, job: dict[str, Any]) -> str:
@@ -133,13 +147,16 @@ class FormEngine:
         if not inputs:
             return log
         for i, fi in enumerate(inputs):
-            if fi.has_file:
+            key = (self.page.url.split("#")[0], fi.selector, fi.label or "")
+            if fi.has_file or key in self._uploaded:
                 continue
             label = fi.label or ""
             is_resume = bool(_RESUME_RE.search(label))
             photo = self._photo()
             if not is_resume and _PHOTO_RE.search(label) and photo is not None:
                 ok = await upload_file(self.page, fi.selector, photo, frame_selector=fi.frame_selector)
+                if ok:
+                    self._uploaded.add(key)
                 log.append({"label": label[:80], "value": photo.name, "source": "photo_upload", "ok": ok, "confidence": 1.0})
                 continue
             if not is_resume and (_COVER_RE.search(label) or _OTHER_DOC_RE.search(label)):
@@ -158,6 +175,7 @@ class FormEngine:
             log.append({"label": label[:80] or "resume", "value": resume.name, "source": "resume_upload", "ok": ok, "confidence": 1.0})
             if ok:
                 self.resume_attached = True
+                self._uploaded.add(key)
                 await self.page.wait_for_timeout(1200)  # parsers often re-render the form after upload
         return log
 

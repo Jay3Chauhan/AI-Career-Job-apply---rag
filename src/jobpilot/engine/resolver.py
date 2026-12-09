@@ -176,6 +176,35 @@ class Facts:
             return m.group(1)
         return date(2000, int(m.group(2)), 1).strftime("%B")
 
+    def history_date_part(self, field: FormField) -> str:
+        """Workday "From (month)" / "To (year)" boxes inside a work-experience or education block."""
+        m = re.match(r"^(from|start(?: date)?|to|end(?: date)?) \((month|year)\)$", normalize_label(field.label), re.I)
+        if not m:
+            return ""
+        start, part = m.group(1).startswith(("from", "start")), m.group(2).lower()
+        where = f"{field.selector} {field.name}".lower()
+        if "education" in where:
+            if start:
+                year = self.s(self.ed, "start_year")
+            else:
+                year = str(self.ed.get("graduation_year") or "")
+            return year if part == "year" else ""
+        if not start:
+            # only the current job is entered; "I currently work here" removes the end date
+            return SKIP if self.s(self.e, "current_start") else ""
+        js = re.match(r"(\d{4})-(\d{1,2})", self.s(self.e, "current_start"))
+        if not js:
+            return ""
+        return js.group(1) if part == "year" else f"{int(js.group(2)):02d}"
+
+    def today_part(self, field: FormField) -> str:
+        """Workday splits dates into month / day / year boxes ("Date (month)")."""
+        part = re.search(r"\((month|day|year)\)$", field.label or "", re.I)
+        today = date.today()
+        if not part:
+            return ""
+        return {"month": f"{today.month:02d}", "day": f"{today.day:02d}", "year": str(today.year)}[part.group(1).lower()]
+
     def today(self, field: FormField) -> str:
         today = date.today()
         if field.field_type == "date":
@@ -265,11 +294,13 @@ RULES: list[Rule] = [
         30,
         "signature",
     ),
+    _r(r"^((today'?s )?date|signature date|date signed|date of signature) \((month|day|year)\)$", lambda f, x: f.today_part(x), 6, "today_part"),
+    _r(r"^(from|start( date)?|to|end( date)?) \((month|year)\)$", lambda f, x: f.history_date_part(x), 6, "history_date"),
     _r(r"^(today'?s )?date$|^signature date$|^date signed$|^date of signature$", lambda f, x: f.today(x), 4, "today"),
     _r(r"e-?mail", lambda f, x: f.s(f.p, "email"), 8, "email"),
     _r(r"(country|dial|phone) code", lambda f, x: (choose_option("India (+91)", x.options) or choose_option("+91", x.options) or choose_option("India", x.options) or "+91") if x.options else (f.s(f.p, "phone_country_code") or "+91"), 6, "phone_code"),
     _r(r"^(phone|mobile|cell|contact)( number| no\.?)?$|phone number|mobile number|contact number|telephone|whatsapp", lambda f, x: f.phone(x), 10, "phone"),
-    _r(r"^phone type|^device type", lambda f, x: choose_option("Mobile", x.options) or "Mobile", 4, "phone_type"),
+    _r(r"^phone (device )?type|^device type|^type of phone", lambda f, x: choose_option("Mobile", x.options) or choose_option("Cell", x.options) or "Mobile", 5, "phone_type"),
     _r(r"linked ?in", lambda f, x: f.s(f.p, "linkedin_url"), 10, "linkedin"),
     _r(r"git ?hub", lambda f, x: f.s(f.p, "github_url"), 10, "github"),
     _r(r"portfolio|personal (web)?site|^website|website url|blog|other (website|url|link)", lambda f, x: f.s(f.p, "portfolio_url") or f.s(f.p, "website"), 10, "website"),
@@ -310,7 +341,13 @@ RULES: list[Rule] = [
     _r(r"^end date (month|year)$|^end (month|year)$|^to (month|year)$", lambda f, x: SKIP, 4, "job_end"),
     _r(r"notice period|how soon can you join|joining time", lambda f, x: f.notice(x), 12, "notice"),
     _r(r"(current|present|existing) (ctc|salary|compensation|package|annual)", lambda f, x: f.money(x, "current_ctc_lpa"), 14, "current_ctc"),
-    _r(r"expected (ctc|salary|compensation|package)|salary expectation|desired (salary|compensation)|compensation expectation", lambda f, x: f.money(x, "expected_ctc_lpa"), 16, "expected_ctc"),
+    _r(
+        r"expected (ctc|salary|compensation|package)|salary expectation|desired (salary|compensation)|compensation expectation"
+        r"|(minimum|min\.?) (annual |yearly |base )?(salary|ctc|compensation|pay)|salary requirement|(salary|ctc|compensation) (are you|do you) (looking for|expect)",
+        lambda f, x: f.money(x, "expected_ctc_lpa"),
+        16,
+        "expected_ctc",
+    ),
     _r(r"(earliest )?start date|available to start|when can you (start|join)|date of joining|availability", lambda f, x: f.start_date(x), 12, "start_date"),
     _r(r"(city|location|state) (is )?(of )?your (college|university|school|institute)|(college|university) (city|location)", lambda f, x: f.s(f.ed, "city"), 12, "edu_city"),
     _r(r"(month (and|&) year|date|month) of (completion|graduation|passing)|completion (date|month)", lambda f, x: f.graduation_month(x), 8, "grad_month"),
@@ -332,6 +369,29 @@ RULES: list[Rule] = [
     _r(r"hybrid|on-?site|in[- ]office|work from (the )?office|office \d", lambda f, x: _yn(f.pref.get("hybrid_ok", True) or f.pref.get("onsite_ok", True)), 25, "work_mode"),
     _r(r"work remotely|remote work|fully remote", lambda f, x: _yn(f.pref.get("remote_ok", True)), 20, "remote"),
     _r(r"(over|at least|older than) (the age of )?18|18 years|legal age", lambda f, x: "Yes", 20, "age18"),
+    # Polarity differs per employer ("are you a citizen of…" / "are you a US person…"): always asked, then
+    # remembered in the answer bank once you answer it in the review queue.
+    _r(r"export control|embargoed|sanctioned countr|\bitar\b|deemed export", lambda f, x: "", 200, "export_control"),
+    # Ahead of "previously employed" ("have you been employed by the federal … government") and of
+    # "conflict of interest" (HP prefixes these with "Conflict of Interest Question 2:").
+    _r(
+        r"government (official|employee|entity|agency|body|organi[sz]ation|department|office)|public (official|servant|sector employee|body|institution)"
+        r"|politically exposed|state[- ]owned|(employee|official|officer) of (a|any) (government|state|public)"
+        r"|(relationships?|dealings?) with government officials|(serv(ed|ing)|employed|work(ed|ing)?) (in|for|by) (a |any |the )?(federal |state |local |central )?(government|public)"
+        r"|(federal|state|local|central) (or (any )?(state|local) )*(or (local )?)?government",
+        lambda f, x: f.screening("government_official"),
+        120,
+        "gov_official",
+    ),
+    # Contract influence / outside interests are their own declared fact, not "relatives at the company".
+    _r(
+        r"(commercial|government) contracts?|authority to (influence|sign|negotiate)"
+        r"|(in|as part of) your current (role|job|position).{0,80}\b(engage|interact|deal|negotiate|do business)"
+        r"|business (relationship|dealings?) with|do business with|conflicts? of interest",
+        lambda f, x: f.screening("conflict_of_interest"),
+        120,
+        "conflict_of_interest",
+    ),
     _r(
         r"(previously|ever) (been )?(worked|employed|consulted)|former employee|worked (here|for us|at \w+ before)"
         r"|been employed by|employed (by|with|at) .{0,80}(in the past|before|previously)|(worked|consulted) (at|for) .{0,60}(before|in the past|previously)"
@@ -340,11 +400,10 @@ RULES: list[Rule] = [
         40,
         "previous_employee",
     ),
-    _r(r"relatives?|family members?|personal relationships?", lambda f, x: f.screening("relatives_at_company"), 160, "relatives"),
+    _r(r"relatives?|family members?|personal relationships?|related to (anyone|someone|any )", lambda f, x: f.screening("relatives_at_company"), 160, "relatives"),
     _r(r"outside (business|employment|activit)|side business|moonlight|advisory,? (or )?board|board (role|member|seat)", lambda f, x: f.screening("outside_business_activities"), 60, "outside_business"),
     _r(r"non-?compete|employment agreements?|post-employment restrictions?|restrictive covenants?|non-?solicit", lambda f, x: f.screening("non_compete_or_restrictions"), 50, "non_compete"),
     _r(r"background (check|verification|screening)", lambda f, x: f.screening("background_check_ok"), 30, "background_check"),
-    _r(r"government official|public official|politically exposed", lambda f, x: f.screening("government_official"), 60, "gov_official"),
     _r(
         r"were you referred|referred (to this position |to this role )?by|employee referral|did (someone|anyone) refer",
         lambda f, x: f.screening("was_referred") if x.field_type in ("radio", "select", "combobox", "checkbox") else (SKIP if f.screening("was_referred") == "No" else ""),
@@ -358,7 +417,8 @@ RULES: list[Rule] = [
 # Facts only the candidate knows: when the profile doesn't declare them, ask (never let the LLM guess).
 _PERSONAL_FACT_RULES = frozenset(
     {"work_auth", "sponsorship", "passport", "relatives", "outside_business", "non_compete",
-     "background_check", "gov_official", "previous_employee", "lives_in", "edu_city", "grad_month"}
+     "background_check", "gov_official", "previous_employee", "lives_in", "edu_city", "grad_month",
+     "conflict_of_interest", "export_control", "history_date"}
 )
 
 
@@ -370,8 +430,32 @@ def _apply_rule(field: FormField, facts: Facts) -> tuple[str, str] | None:
         if _words(label) > max_words or not pattern.search(label):
             continue
         value = fn(facts, field)
+        part = _DATE_PART_LABEL_RE.search(label)
+        if part and value and value != SKIP and name not in ("today_part", "history_date"):
+            value = _date_part(value, part.group(1))
         return name, value
     return None
+
+
+_DATE_PART_LABEL_RE = re.compile(r"\((month|day|year)\)$", re.I)
+_MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+
+def _date_part(value: str, part: str) -> str:
+    """One box of a split date ("When can you start? (day)") from a rule's full date; '' when there is no date."""
+    m = re.search(r"(\d{4})-(\d{1,2})(?:-(\d{1,2}))?", value)
+    if m:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3) or 1)
+    else:
+        m = re.search(r"(\d{1,2}) ([a-z]{3})[a-z]* (\d{4})", value, re.I) or re.search(r"([a-z]{3})[a-z]* (\d{1,2}),? (\d{4})", value, re.I)
+        if not m:
+            return ""
+        a, b, y = m.group(1), m.group(2), int(m.group(3))
+        day, mon = (a, b) if a.isdigit() else (b, a)
+        if mon.lower()[:3] not in _MONTHS:
+            return ""
+        mo, d = _MONTHS[mon.lower()[:3]], int(day)
+    return {"month": f"{mo:02d}", "day": f"{d:02d}", "year": str(y)}[part.lower()]
 
 
 _EDU_LABEL_RE = re.compile(r"school|university|college|institution|discipline|major|field of study", re.I)
@@ -430,9 +514,15 @@ def resolve_fields(
     for field in fields:
         if field.field_type == "file":
             continue
-        if field.current_value and not field.validation_error:
-            continue
         label = field.label or field.name
+        if field.current_value and not field.validation_error:
+            prefilled = _check_prefilled(field, facts, profile, answer_bank)
+            if prefilled == "review":
+                # the site will not stop us (the field has a value), so the apply loop must hold the final Submit
+                review.append({"field": field, "label": label, "suggested": field.current_value, "confidence": 0.0, "reason": "low_confidence", "prefilled": True})
+            elif prefilled:
+                filled[field.selector] = {"value": prefilled, "source": "profile:prefill_fix", "confidence": 0.97, "field": field}
+            continue
 
         if _is_cover_letter(field) and field.field_type in ("textarea", "text"):
             filled[field.selector] = {"value": "__cover_letter__", "source": "cover_letter", "confidence": 0.9, "field": field}
@@ -459,7 +549,10 @@ def resolve_fields(
                 filled[field.selector] = {"value": fitted, "source": "answer_bank", "confidence": round(hit.score, 3), "field": field}
                 continue
         if ask_human:
-            review.append({"field": field, "label": label, "suggested": "", "confidence": 0.0, "reason": "low_confidence"})
+            if field.required:
+                review.append({"field": field, "label": label, "suggested": "", "confidence": 0.0, "reason": "low_confidence"})
+            else:
+                skipped.append(label)
             continue
 
         is_question = "?" in label or field.field_type in ("radio", "select", "combobox", "textarea")
@@ -476,6 +569,32 @@ def resolve_fields(
                 review.append({"field": field, "label": field.label or field.name, "suggested": "", "confidence": 0.0, "reason": "unresolved"})
 
     return {"filled": filled, "review": review, "skipped": skipped}
+
+
+def _check_prefilled(field: FormField, facts: Facts, profile: Profile, answer_bank: AnswerBank) -> str:
+    """Saved drafts (Workday keeps every Save and Continue) can hold answers from an older run.
+
+    Returns "review" when a required personal fact is pre-answered but the profile/answer bank does not
+    back it, a corrected value for a bare-number salary ("10" reads as ₹10), else "" (keep as is).
+    """
+    ruled = _apply_rule(field, facts)
+    if ruled is None:
+        return ""
+    name, raw = ruled
+    if name in _PERSONAL_FACT_RULES and raw == "" and field.required:
+        label = field.label or field.name
+        hit = answer_bank.find_best(label, threshold=0.82) if _words(normalize_label(label)) >= 2 else None
+        if hit is None:
+            return "review"
+        fitted = _fit_to_field(render_answer_template(hit.entry.answer, profile), field)
+        if fitted and fitted != SKIP and normalize_label(fitted) != normalize_label(field.current_value):
+            return fitted
+        return ""
+    if name in ("expected_ctc", "current_ctc") and re.fullmatch(r"\s*\d+(\.\d+)?\s*", field.current_value or ""):
+        fitted = _fit_to_field(raw, field)
+        if fitted and fitted != SKIP and not re.fullmatch(r"\s*\d+(\.\d+)?\s*", fitted):
+            return fitted
+    return ""
 
 
 def _profile_brief(profile: Profile) -> str:

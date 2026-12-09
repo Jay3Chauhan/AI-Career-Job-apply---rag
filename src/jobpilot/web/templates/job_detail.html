@@ -71,7 +71,7 @@
     <h2>Why this match ({{ '%.2f' | format(job.match_score or 0) }})</h2>
     {% if score_detail %}
     <div class="score-bars">
-      {% for key, label in [('title', 'Title fit'), ('location', 'Location fit'), ('resume', 'Resume similarity')] %}
+      {% for key, label in [('title', 'Title fit'), ('stack', 'AI / Python stack'), ('location', 'Location fit'), ('resume', 'Resume similarity')] %}
         {% if score_detail.get(key) is not none %}
         {% set v = score_detail.get(key) | float %}
         <div class="sb-row"><span class="sb-label">{{ label }}</span>
@@ -80,7 +80,7 @@
         {% endif %}
       {% endfor %}
     </div>
-    {% for k, v in score_detail.items() if k not in ('title', 'location', 'resume') %}
+    {% for k, v in score_detail.items() if k not in ('title', 'stack', 'location', 'resume') %}
       <div class="muted small">{{ k | replace('_', ' ') }}: {{ v }}</div>
     {% endfor %}
     {% else %}

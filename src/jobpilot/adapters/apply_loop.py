@@ -9,11 +9,12 @@ from typing import Any
 from patchright.async_api import Page
 
 from jobpilot.activity import check_cancel, log
-from jobpilot.adapters.base import ApplyContext, ApplyResult
+from jobpilot.adapters.base import ApplyContext, ApplyResult, StepNote
 
 logger = logging.getLogger(__name__)
 
 PrepareFn = Callable[[Page], Awaitable[None]]
+StepHook = Callable[[Page, ApplyContext], Awaitable[StepNote | None]]
 
 _REVIEW_HINTS = {
     "login": "Site needs a login. Use \"Open in JobPilot browser\" on the job page to log in once (cookies are kept), then retry.",
@@ -81,6 +82,7 @@ def _review_from_fill(items: list[dict[str, Any]], url: str, shot: str) -> list[
                 "selector": getattr(field, "selector", "") if field else "",
                 "options": list(getattr(field, "options", []) or [])[:40] if field else [],
                 "context": {"url": url, "screenshot": shot},
+                "held": bool(item.get("prefilled")),
             }
         )
     return out
@@ -94,6 +96,7 @@ async def run_form_apply_loop(
     max_steps: int = 14,
     navigate: bool = True,
     url: str | None = None,
+    before_step: StepHook | None = None,
 ) -> ApplyResult:
     """Drive a job application from the job URL to the final submit (or dry-run stop)."""
     from jobpilot.browser.widgets import click_apply_cta, dismiss_cookie_banner
@@ -134,10 +137,26 @@ async def run_form_apply_loop(
     verify_tried = False
     email = str((ctx.profile.personal or {}).get("email") or "")
     prev_sig: tuple[str, ...] = ()
+    held: list[dict[str, Any]] = []
 
     for step_index in range(max_steps):
         check_cancel()
+        note = None
+        if before_step is not None:
+            note = await before_step(page, ctx)
+            if note is not None and note.block:
+                shot = await engine.screenshot(note.kind)
+                steps.append({"index": step_index, "page_state": note.kind, "reason": note.message, "url": page.url, "screenshot": shot})
+                status, error = "needs_review", note.message
+                review.append({"kind": note.kind, "label": error, "context": {"url": page.url, "screenshot": shot}})
+                log(error, "warn")
+                break
+            if note is not None and note.message:
+                log(note.message)
+                await engine.settle()
         info = await inspect_page(page)
+        if note is not None and note.form_step and info.state in (PageState.unknown, PageState.job_page):
+            info.state, info.reason = PageState.form_step, "adapter: application step without fields"
         step: dict[str, Any] = {
             "index": step_index,
             "page_state": info.state.value,
@@ -263,7 +282,8 @@ async def run_form_apply_loop(
             "warn" if fill["missing"] else "info",
         )
         page_review = _review_from_fill(fill["review"], page.url, shot)
-        blocking = [r for r in page_review if r["kind"] in ("required_missing", "unresolved", "fill_failed", "low_confidence")]
+        # Answers already on an earlier page that nobody confirmed: Next went through, but Submit must not.
+        blocking = held + [r for r in page_review if r["kind"] in ("required_missing", "unresolved", "fill_failed", "low_confidence")]
 
         sig = engine.last_signature
         if sig and sig == prev_sig:
@@ -273,7 +293,10 @@ async def run_form_apply_loop(
         prev_sig = sig
         if stuck >= 2:
             status = "needs_review"
-            error = "Form did not advance after filling (validation errors: " + "; ".join(fill["errors"][:3]) + ")"
+            if blocking:
+                error = f"Not submitted: {len(blocking)} required question(s) need your answer"
+            else:
+                error = "Form did not advance after filling (validation errors: " + "; ".join(fill["errors"][:3]) + ")"
             review.extend(page_review)
             log(error, "warn")
             break
@@ -302,6 +325,11 @@ async def run_form_apply_loop(
 
         if nav == "next":
             log("Clicked Next / Continue")
+            carried = [r for r in page_review if r.get("held")]
+            if carried:
+                review.extend(carried)
+                held.extend(carried)
+                log(f"{len(carried)} saved answer(s) need your confirmation before Submit: " + ", ".join(r["label"][:60] for r in carried), "warn")
             await engine.settle()
             continue
         if nav == "submit":

@@ -308,6 +308,157 @@ async def probe_combobox_options(page: Page, field: FormField, limit: int = 400)
         return []
 
 
+_PLACEHOLDER_RE = re.compile(r"^(select one|select|choose( one)?|please select|--.*)$", re.I)
+_NO_ITEMS_RE = re.compile(r"^(no items|no (results|matches|options)|loading|searching)", re.I)
+
+
+async def _open_listbox_options(page: Page, scope: Page | FrameLocator) -> tuple[Locator, list[str]]:
+    options = scope.locator('[role="listbox"]:visible [role="option"]')
+    texts: list[str] = []
+    for _ in range(12):
+        await page.wait_for_timeout(200)
+        try:
+            texts = [t.strip() for t in await options.all_inner_texts()]
+        except Exception:
+            texts = []
+        if any(texts):
+            break
+    return options, texts
+
+
+async def probe_listbox_options(page: Page, field: FormField, limit: int = 400) -> list[str]:
+    scope = _scope(page, field.frame_selector)
+    btn = scope.locator(field.selector).first
+    try:
+        await btn.scroll_into_view_if_needed(timeout=3000)
+        await btn.click(timeout=4000)
+        _, texts = await _open_listbox_options(page, scope)
+        await page.keyboard.press("Escape")
+        return [t for t in texts if t and not _PLACEHOLDER_RE.match(t)][:limit]
+    except Exception:
+        try:
+            await page.keyboard.press("Escape")
+        except Exception:
+            pass
+        return []
+
+
+async def fill_listbox_button(page: Page, field: FormField, value: str) -> bool:
+    """<button aria-haspopup="listbox"> (Workday "Select One"): open it, click the matching option, verify."""
+    scope = _scope(page, field.frame_selector)
+    btn = scope.locator(field.selector).first
+    await btn.scroll_into_view_if_needed(timeout=3000)
+    await btn.click(timeout=5000)
+    options, texts = await _open_listbox_options(page, scope)
+    real = [t for t in texts if t and not _PLACEHOLDER_RE.match(t)]
+    pick = choose_option(value, real) or (real[0] if len(real) == 1 else None)
+    if pick is None:
+        await page.keyboard.press("Escape")
+        return False
+    target = options.nth(texts.index(pick))
+    try:
+        await target.scroll_into_view_if_needed(timeout=2000)
+    except Exception:
+        pass
+    await target.click(timeout=4000)
+    await page.wait_for_timeout(400)
+    shown = (await btn.inner_text()).strip()
+    return bool(shown) and not _PLACEHOLDER_RE.match(shown)
+
+
+_MARK_PROMPT_OPTIONS_JS = r"""
+() => {
+  document.querySelectorAll('[data-jp-opt]').forEach(n => n.removeAttribute('data-jp-opt'));
+  const vis = (n) => { const r = n.getBoundingClientRect(); const s = getComputedStyle(n); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const nodes = Array.from(document.querySelectorAll('[data-automation-id="promptOption"], [data-automation-id="promptLeafNode"], [role="option"]'))
+    .filter(n => vis(n) && !n.closest('[data-automation-id="selectedItem"], [data-automation-id="selectedItemList"]'));
+  const leaves = nodes.filter(n => !nodes.some(m => m !== n && n.contains(m)));
+  return leaves.map((n, i) => {
+    n.setAttribute('data-jp-opt', String(i));
+    return (n.getAttribute('data-automation-label') || n.innerText || n.textContent || '').replace(/\s+/g, ' ').trim();
+  });
+}
+"""
+_SOURCE_LABEL_RE = re.compile(r"how did you (hear|find|learn)|^source\b|referral source", re.I)
+_SOURCE_FALLBACKS = (
+    "Company Website", "Company Career Site", "Careers Website", "Career Site", "Corporate Website",
+    "LinkedIn", "Job Board", "Naukri", "Online Job Board", "Internet", "Website", "Online", "Other",
+)
+
+
+async def _prompt_options(page: Page) -> list[str]:
+    texts: list[str] = []
+    for _ in range(15):
+        await page.wait_for_timeout(250)
+        try:
+            texts = await page.evaluate(_MARK_PROMPT_OPTIONS_JS)
+        except Exception:
+            texts = []
+        if texts and not all(_NO_ITEMS_RE.match(t) for t in texts):
+            break
+    return [t for t in texts if t and not _NO_ITEMS_RE.match(t)] if texts else []
+
+
+def _prompt_pick(value: str, texts: list[str], label: str, depth: int) -> str | None:
+    pick = choose_option(value, texts)
+    if pick:
+        return pick
+    if len(texts) == 1 and depth > 0:
+        return texts[0]
+    if _SOURCE_LABEL_RE.search(label or ""):
+        for cand in _SOURCE_FALLBACKS:
+            pick = choose_option(cand, texts)
+            if pick:
+                return pick
+        return texts[0] if depth > 0 else None
+    if _OTHER_FALLBACK_RE.search(label or ""):
+        return next((t for t in texts if _OTHER_OPTION_RE.search(t)), None)
+    return None
+
+
+async def fill_wd_prompt(page: Page, field: FormField, value: str) -> bool:
+    """Workday multiselect prompt: search, click an option (descending into categories), verify a chip appeared."""
+    scope = _scope(page, field.frame_selector)
+    inp = scope.locator(field.selector).first
+    box = inp.locator('xpath=ancestor::*[starts-with(@data-automation-id,"formField")][1]')
+
+    async def chips() -> int:
+        try:
+            return await box.locator('[data-automation-id="selectedItem"]').count()
+        except Exception:
+            return 0
+
+    before = await chips()
+    for query in dict.fromkeys([value[:40], ""]):
+        try:
+            await inp.scroll_into_view_if_needed(timeout=3000)
+            await inp.click(timeout=4000)
+            await inp.fill("")
+            if query:
+                await inp.press_sequentially(query, delay=30)
+                await inp.press("Enter")
+            for depth in range(4):
+                texts = await _prompt_options(page)
+                if not texts:
+                    break
+                pick = _prompt_pick(value, texts, field.label, depth if query else depth + 1)
+                if pick is None:
+                    break
+                await page.locator(f'[data-jp-opt="{texts.index(pick)}"]').first.click(timeout=4000)
+                await page.wait_for_timeout(700)
+                if await chips() > before:
+                    await page.keyboard.press("Escape")
+                    return True
+            await page.keyboard.press("Escape")
+        except Exception as exc:
+            logger.debug("workday prompt %r failed: %s", query, exc)
+            try:
+                await page.keyboard.press("Escape")
+            except Exception:
+                pass
+    return await chips() > before
+
+
 async def fill_select2(page: Page, select: Locator, value: str) -> bool:
     """select2 search dropdowns (Avature, iCIMS…): options load only after typing; fall back to "Other"."""
     container = select.locator("xpath=following-sibling::span[contains(@class,'select2')][1]")
@@ -353,6 +504,10 @@ async def fill_field(page: Page, field: FormField, value: str) -> bool:
             return False
         if ftype == "file":
             return await upload_file(page, field.selector, val, frame_selector=field.frame_selector)
+        if field.widget == "listbox_button":
+            return await fill_listbox_button(page, field, val)
+        if field.widget == "wd_prompt":
+            return await fill_wd_prompt(page, field, val)
 
         if ftype == "select":
             el = loc.first

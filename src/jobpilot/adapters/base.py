@@ -27,6 +27,20 @@ class ApplyContext:
 
 
 @dataclass
+class StepNote:
+    """What an adapter's per-step hook did. ``block`` stops the run as needs_review with ``message``.
+
+    ``form_step`` vouches that the page is an application step even with no fillable fields
+    (e.g. an all-optional Workday step), so the loop fills nothing and advances instead of giving up.
+    """
+
+    message: str = ""
+    block: bool = False
+    kind: str = "login"
+    form_step: bool = False
+
+
+@dataclass
 class ApplyResult:
     status: str
     answers: dict[str, Any] = field(default_factory=dict)
@@ -58,6 +72,10 @@ class SiteAdapter(ABC):
         """Optional site-specific step after load (e.g. open a modal)."""
         return None
 
+    async def before_step(self, page: Page, ctx: ApplyContext) -> StepNote | None:
+        """Optional hook run before each page is inspected (site-specific sign-in walls, choosers)."""
+        return None
+
     @abstractmethod
     async def apply(self, page: Page, ctx: ApplyContext) -> ApplyResult:
         ...
@@ -84,5 +102,5 @@ class PatternSiteAdapter(SiteAdapter):
         from jobpilot.adapters.apply_loop import run_form_apply_loop
 
         return await run_form_apply_loop(
-            page, ctx, prepare=self.prepare, url=self.application_url(ctx.job.url)
+            page, ctx, prepare=self.prepare, url=self.application_url(ctx.job.url), before_step=self.before_step
         )

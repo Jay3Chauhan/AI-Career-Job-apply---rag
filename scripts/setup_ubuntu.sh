@@ -32,6 +32,19 @@ fi
 mkdir -p data/screenshots data/browser_profile
 touch data/screenshots/.gitkeep data/browser_profile/.gitkeep
 
+if [[ ! -f uv.lock ]]; then
+  echo "uv.lock is missing next to pyproject.toml. Copy it from the Windows project, then rerun."
+  exit 1
+fi
+if ! grep -q 'UV_HTTP_TIMEOUT' Dockerfile; then
+  echo "Dockerfile on this machine is the old one (PyPI downloads die at 30s)."
+  echo "Copy the latest Dockerfile from the Windows project over this file, then rerun."
+  exit 1
+fi
+
+echo "==> Removing leftover containers from an earlier attempt"
+docker rm -f jobpilot jobpilot-ollama >/dev/null 2>&1 || true
+
 echo "==> Building and starting containers"
 docker compose up -d --build
 
@@ -40,7 +53,7 @@ docker compose logs -f ollama-init || true
 
 echo ""
 echo "Dashboard: http://127.0.0.1:8080"
-echo "Live browser (noVNC): http://127.0.0.1:6080"
+echo "Chrome runs headless. Screenshots are on each application page and in data/screenshots/."
 echo "Put resume at data/resume.pdf and portfolio at data/portfolio.pdf"
 echo "Then: docker compose exec jobpilot uv run jobpilot ingest"
 echo "Done."
